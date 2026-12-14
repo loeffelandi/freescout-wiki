@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title">
+  <title id="title">Wiki Connector</title>
+  <rect width="64" height="64" rx="14" fill="#FF6800"/>
+  <rect x="11" y="15" width="23" height="35" rx="3.6" fill="#fff"/>
+  <rect x="40" y="23" width="14" height="18" rx="3.2" fill="#fff"/>
+  <g fill="none" stroke="#FF6800" stroke-linecap="round">
+    <path d="M15.4 22H29.2" stroke-width="2.05"/>
+    <path d="M15.4 27H26.4" stroke-width="2.05"/>
+    <path d="M15.4 39H29.6" stroke-width="2.05"/>
+    <path d="M15.4 44H23.2" stroke-width="2.05"/>
+    <path d="M43.6 28H50.6" stroke-width="1.8"/>
+    <path d="M43.6 36H48.2" stroke-width="1.8"/>
+  </g>
+  <rect x="30.5" y="29.6" width="12.7" height="4.8" rx="2.4" fill="#fff"/>
+</svg>

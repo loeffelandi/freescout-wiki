@@ -2,7 +2,11 @@
 
 Connects a knowledge base to FreeScout tickets. On a conversation an agent can search and read articles, link a page to the ticket, leave an internal note, share a link with the customer, or create a document in the wiki.
 
-Outline is the supported provider. Docmost, BookStack, and Confluence Cloud are included as beta and have not been tested against a live instance. Details, credentials, and limits are in [docs/providers.md](docs/providers.md).
+**Version 1.0 supports Outline.** That is the provider to run in production.
+
+Docmost, BookStack, and Confluence Cloud ship as beta. They are written from public API docs and have not been tested against a live instance. Credentials and limits are in [docs/providers.md](docs/providers.md).
+
+We are looking for people who run one of those products, or another knowledge base, and can help finish the integration. A useful report is a connection test, search, reading an article, and creating a document, plus what failed and which versions you used. Open an issue or a pull request.
 
 ## On a ticket
 
@@ -81,6 +85,21 @@ Inside the app container:
 ```bash
 docker exec -u nginx -w /data/Modules/Wiki freescout-app bash tests/run.sh
 ```
+
+## UpdateGuard
+
+[UpdateGuard](https://github.com/00MY00/UpdateGuard) checks this module from `module.json`. The read-only command is `wiki:health`:
+
+```bash
+php artisan wiki:health
+php artisan wiki:health --json
+```
+
+Exit code 0 means healthy. The command does not write, does not migrate, and does not open a connection. It checks the module files, classes, views, routes, public assets, wiki tables, the matching version in `version.txt`, and `interop.json`.
+
+`version.txt` on `main` is the version line. A release publishes `Wiki.zip`. `scripts/sha256sums.sh` writes `SHA256SUMS` as `<64 hex>  Wiki.zip`. The workflow `.github/workflows/sha256sums.yml` attaches that file to a release that already contains `Wiki.zip`.
+
+Teams is an optional integration in `interop.json`. Mailbox attachments work without it. New tables and columns stay readable by the previous version, so `updateGuard.migrations` is `backward-compatible`.
 
 ## Contributing
 

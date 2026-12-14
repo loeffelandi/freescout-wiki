@@ -1,0 +1,20 @@
+{
+    "project": {
+        "id": "wiki-connector",
+        "name": "Wiki Connector",
+        "repository": "https://github.com/NeptunedGmbH/freescout-wiki",
+        "interop_protocol": "1.0.0"
+    },
+    "compatibility": {
+        "freescout": ">=1.8.246",
+        "php": ">=8.1",
+        "projects": {
+            "teams": {
+                "relationship": "optional_integration",
+                "required": false,
+                "name": "Teams",
+                "module": "Teams"
+            }
+        }
+    }
+}

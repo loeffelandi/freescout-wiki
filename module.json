@@ -2,7 +2,7 @@
     "name": "Wiki Connector",
     "alias": "wiki",
     "description": "Connect open-source knowledge bases to FreeScout mailboxes and, when installed, teams. Outline is the first provider.",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "requiredModules": {},
     "detailsUrl": "https://github.com/NeptunedGmbH/freescout-wiki",
     "author": "NeptunedGmbH",
@@ -14,6 +14,9 @@
     "latestVersionZipUrl": "https://github.com/NeptunedGmbH/freescout-wiki/releases/latest/download/Wiki.zip",
     "sha256sumsUrl": "https://github.com/NeptunedGmbH/freescout-wiki/releases/latest/download/SHA256SUMS",
     "healthCommand": "wiki:health",
+    "updateGuard": {
+        "migrations": "backward-compatible"
+    },
     "license": "MIT",
     "keywords": ["wiki", "connector", "outline", "knowledge"],
     "active": 0,
