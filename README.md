@@ -39,8 +39,11 @@ docker exec -u nginx -w /data/Modules/Wiki freescout-app bash tests/run.sh
 
 ## Contributing
 
+`main` requires a pull request for everyone except repository admins, who may push directly when needed.
+
 External contributors open a pull request against `main`. Direct pushes to `main` are blocked for non-admins. Repository admins may bypass the rule when needed.
 
 ## OpenSpec
 
 Behaviour lives under `openspec/`. Architecture decisions under `docs/architecture/decisions/` (managed with `adr-tools`).
+
