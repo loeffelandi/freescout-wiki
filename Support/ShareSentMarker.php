@@ -38,8 +38,8 @@ class ShareSentMarker
         $links = WikiLink::forConversation((int) $conversation->id);
         $merged = [];
         $seen = [];
-        foreach ($baseUrls as $baseUrl) {
-            foreach (self::extractCandidates($body, $baseUrl, $links) as $cand) {
+        foreach ($baseUrls as $baseUrl => $defaultProvider) {
+            foreach (self::extractCandidates($body, $baseUrl, $links, $defaultProvider) as $cand) {
                 $u = $cand['url'];
                 if (isset($seen[$u])) {
                     continue;
@@ -56,10 +56,10 @@ class ShareSentMarker
     }
 
     /**
-     * HTTPS base URLs from mailbox teams' provider configs.
+     * Map of HTTPS base URL => provider type from mailbox + team provider configs.
      *
      * @param \App\Conversation $conversation
-     * @return array<int, string>
+     * @return array<string, string>
      */
     protected static function baseUrlsForConversation($conversation)
     {
@@ -68,12 +68,12 @@ class ShareSentMarker
         foreach (InboundSearch::connectionsForInbound($mailbox) as $row) {
             $connection = $row['connection'];
             $u = isset($connection['base_url']) ? (string) $connection['base_url'] : '';
-            if ($u !== '' && InstanceSettings::isValidBaseUrl($u)) {
-                $urls[$u] = true;
+            if ($u !== '' && InstanceSettings::isValidBaseUrl($u) && !isset($urls[$u])) {
+                $urls[$u] = isset($connection['provider']) ? (string) $connection['provider'] : 'outline';
             }
         }
 
-        return array_keys($urls);
+        return $urls;
     }
 
     /**
@@ -82,9 +82,10 @@ class ShareSentMarker
      * @param string $body
      * @param string $baseUrl
      * @param iterable $links
+     * @param string $defaultProvider
      * @return array<int, array{provider:string,document_id:string,url:string,title:string}>
      */
-    public static function extractCandidates($body, $baseUrl, $links = [])
+    public static function extractCandidates($body, $baseUrl, $links = [], $defaultProvider = '')
     {
         if (!InstanceSettings::isValidBaseUrl($baseUrl)) {
             return [];
@@ -97,7 +98,7 @@ class ShareSentMarker
             if ($url === '' || strlen($url) > 512 || !OutlineUrl::sameOrigin($baseUrl, $url)) {
                 continue;
             }
-            if (strpos($url, '/s/') === false) {
+            if (!CustomerShare::isShareUrl($url)) {
                 continue;
             }
             $seenUrls[$url] = true;
@@ -112,15 +113,18 @@ class ShareSentMarker
             ];
         }
 
-        // Also catch same-origin HTTPS share URLs pasted without a prior wiki_links row.
-        if (preg_match_all('#https://[^\s"\'<>]+/s/[A-Za-z0-9_-]+#', (string) $body, $m)) {
+        // Also catch same-origin HTTPS share URLs (Outline /s/... and Docmost /share/...) pasted without a prior wiki_links row.
+        if (preg_match_all('#https://[^\s"\'<>]+/(?:s|share)/[A-Za-z0-9_-]+#i', (string) $body, $m)) {
             foreach ($m[0] as $url) {
                 if (isset($seenUrls[$url]) || strlen($url) > 512 || !OutlineUrl::sameOrigin($baseUrl, $url)) {
                     continue;
                 }
                 $seenUrls[$url] = true;
+                $path = (string) parse_url($url, PHP_URL_PATH);
+                $inferred = preg_match('#/share/[A-Za-z0-9_-]+/?$#i', $path) ? 'docmost' : 'outline';
+                $provider = trim((string) $defaultProvider) !== '' ? trim((string) $defaultProvider) : $inferred;
                 $candidates[] = [
-                    'provider' => 'outline',
+                    'provider' => substr($provider, 0, 32),
                     'document_id' => 'url:'.substr(sha1($url), 0, 16),
                     'url' => $url,
                     'title' => '',

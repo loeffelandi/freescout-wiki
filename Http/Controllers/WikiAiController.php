@@ -19,10 +19,12 @@ class WikiAiController extends Controller
         $this->authorizeAdmin();
 
         $endpoint = trim((string) $request->input('endpoint', ''));
-        $apiKey = trim((string) $request->input('api_key', ''));
-        if ($apiKey === '' || preg_match('#^\*+$#', $apiKey)) {
-            $apiKey = InstanceSettings::aiApiKey();
-        }
+        $storedEndpoint = InstanceSettings::aiEndpoint();
+        $apiKey = InstanceSettings::resolveAiKeyForEndpoint(
+            $endpoint,
+            (string) $request->input('api_key', ''),
+            $storedEndpoint
+        );
 
         $result = WikiAsk::listModels(new CurlHttpTransport(), $endpoint, $apiKey);
         if (empty($result['ok'])) {
@@ -55,7 +57,9 @@ class WikiAiController extends Controller
             ]));
         }
 
-        InstanceSettings::saveAiModels($result['models']);
+        if (InstanceSettings::sameAiEndpoint($endpoint, $storedEndpoint)) {
+            InstanceSettings::saveAiModels($result['models']);
+        }
 
         return response()->json(TeamAccess::scrubSecrets([
             'status' => 'success',

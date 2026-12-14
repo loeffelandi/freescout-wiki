@@ -106,7 +106,7 @@ class DocmostProvider implements KnowledgeProvider
             'pageId' => (string) $documentId,
             'format' => 'markdown',
         ]);
-        if (!$result['ok'] || !is_array($result['data'])) {
+        if (!$result['ok'] || !is_array($result['data']) || empty($result['data']['id'])) {
             return [
                 'error' => $result['error'] ?: 'read_failed',
             ];

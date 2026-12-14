@@ -13,6 +13,12 @@
         pendingHtml: null
     };
     var askHistory = [];
+    var searchDebounceTimer = null;
+    var searchSeq = 0;
+    var activeSearchXhr = null;
+    var readSeq = 0;
+    var activeReadXhr = null;
+    var askSeq = 0;
     var askState = {
         question: '',
         fromTicket: false,
@@ -549,10 +555,14 @@
 
     function runSearch(q) {
         var $el = root();
+        var seq = ++searchSeq;
+        if (activeSearchXhr && activeSearchXhr.readyState !== 4) {
+            activeSearchXhr.abort();
+        }
         if (q === '') {
             $el.data('manual', 0);
-            post($el.data('panel-url')).done(function (data) {
-                if (!data || !data.allowed) {
+            activeSearchXhr = post($el.data('panel-url')).done(function (data) {
+                if (seq !== searchSeq || !data || !data.allowed) {
                     return;
                 }
                 if (data.thread_id) {
@@ -571,8 +581,8 @@
             return;
         }
         $el.data('manual', 1);
-        post($el.data('search-url'), { q: q, persist: 0 }).done(function (data) {
-            if (!data || !data.allowed) {
+        activeSearchXhr = post($el.data('search-url'), { q: q, persist: 0 }).done(function (data) {
+            if (seq !== searchSeq || !data || !data.allowed) {
                 return;
             }
             setHits(data.hits || []);
@@ -1046,6 +1056,7 @@
 
     function submitAskRequest(payload, fromTicket, localKey) {
         var $el = root();
+        var seq = ++askSeq;
         askState.fromTicket = !!fromTicket;
         askState.lastKey = localKey || '';
         askState.loading = true;
@@ -1053,6 +1064,9 @@
         renderAskModal($openModal);
 
         post($el.data('ask-url'), payload).done(function (data) {
+            if (seq !== askSeq) {
+                return;
+            }
             askState.loading = false;
             if (data && $.isArray(data.hits)) {
                 $el.data('fingerprint', data.fingerprint || '');
@@ -1082,7 +1096,10 @@
             askState.searchQuery = String(data.search_query || '');
             askState.error = '';
             renderAskModal($openModal);
-        }).fail(function () {
+        }).fail(function (xhr, textStatus) {
+            if (seq !== askSeq || textStatus === 'abort' || (xhr && xhr.statusText === 'abort')) {
+                return;
+            }
             askState.loading = false;
             askState.error = $el.data('ask-error-label') || 'Error';
             renderAskModal($openModal);
@@ -1872,12 +1889,19 @@
             modal.find('.wiki-status').text(editorInsert.active
                 ? (root().data('editor-insert-hint') || '')
                 : '');
-            post($el.data('read-url'), {
+            var seq = ++readSeq;
+            if (activeReadXhr && activeReadXhr.readyState !== 4) {
+                activeReadXhr.abort();
+            }
+            activeReadXhr = post($el.data('read-url'), {
                 provider: provider,
                 document_id: documentId,
                 team_id: teamId,
                 mailbox_id: mailboxId
             }).done(function (data) {
+                if (seq !== readSeq) {
+                    return;
+                }
                 if (!data || data.status !== 'success') {
                     reader.error.removeClass('hide').text((data && data.msg) || 'Error');
                     return;
@@ -1934,7 +1958,10 @@
                         reader.outline.removeClass('hide').attr('href', data.outline_url);
                     }
                 }
-            }).fail(function () {
+            }).fail(function (xhr, textStatus) {
+                if (seq !== readSeq || textStatus === 'abort' || (xhr && xhr.statusText === 'abort')) {
+                    return;
+                }
                 reader.error.removeClass('hide').text('Error');
             });
         });
@@ -1948,7 +1975,18 @@
         if ($(this).hasClass('wiki-search-input') && !$(this).is('#wiki-search-input')) {
             $('#wiki-search-input').val(q);
         }
-        runSearch(q);
+        if (searchDebounceTimer) {
+            clearTimeout(searchDebounceTimer);
+            searchDebounceTimer = null;
+        }
+        if (q === '') {
+            runSearch('');
+            return;
+        }
+        searchDebounceTimer = setTimeout(function () {
+            searchDebounceTimer = null;
+            runSearch(q);
+        }, 250);
     });
 
     $(document).on('click', '#wiki-load-more', function (e) {
@@ -2155,6 +2193,7 @@
         loadDocumentIntoModal(hitFromAttrs({
             provider: $a.attr('data-provider') || 'outline',
             'team-id': $a.attr('data-team-id') || 0,
+            'mailbox-id': $a.attr('data-mailbox-id') || 0,
             'document-id': $a.attr('data-document-id') || '',
             title: $a.attr('data-title') || $.trim($a.text()) || '',
             collection: $a.attr('data-collection') || '',
@@ -2996,7 +3035,7 @@
                                     : ($el.data('draft-created-label') || 'Draft created and linked to this ticket.')
                             );
                             modal.find('.wiki-draft-done-title').text(data.link.title || title);
-                            var openUrl = absoluteOutlineUrl(data.link.url, data.link.document_id);
+                            var openUrl = absoluteOutlineUrl(data.link.url, data.link.document_id, data.link.base_url || '');
                             var $openLink = modal.find('.wiki-draft-open-link');
                             if (openUrl) {
                                 $openLink

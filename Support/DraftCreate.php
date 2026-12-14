@@ -199,6 +199,7 @@ class DraftCreate
                 'title' => (string) $link->title,
                 'collection' => $link->collection,
                 'url' => (string) $link->url,
+                'base_url' => $baseUrl,
             ],
         ];
     }

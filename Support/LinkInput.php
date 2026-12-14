@@ -40,4 +40,29 @@ class LinkInput
             'url' => OutlineUrl::sanitizeStoredUrl($baseUrl, $url),
         ];
     }
+
+    /**
+     * Normalize optional collection name to at most 255 characters (or null when empty).
+     *
+     * @param mixed $collection
+     * @return string|null
+     */
+    public static function normalizeCollection($collection)
+    {
+        if ($collection === null) {
+            return null;
+        }
+        $clean = trim((string) $collection);
+        if ($clean === '') {
+            return null;
+        }
+        if (function_exists('mb_strlen') && mb_strlen($clean, 'UTF-8') > 255) {
+            return (string) mb_substr($clean, 0, 255, 'UTF-8');
+        }
+        if (strlen($clean) > 255) {
+            return substr($clean, 0, 255);
+        }
+
+        return $clean;
+    }
 }

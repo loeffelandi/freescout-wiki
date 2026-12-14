@@ -90,6 +90,18 @@ expect('docmost share url', ($share['url'] ?? '') === 'https://wiki.example/shar
 expect('docmost share no expiry', array_key_exists('expires_at', $share) && $share['expires_at'] === null);
 expect('docmost share noindex', empty($share['allow_indexing']));
 
+// Defensive missing id on HTTP 200 read
+$httpMissing = new FakeHttpTransport();
+$httpMissing->responses['pages/info'] = [
+    'status' => 200,
+    'body' => ['success' => true, 'data' => ['title' => 'No ID']],
+    'raw' => '',
+    'error' => null,
+];
+$pMissing = new DocmostProvider($httpMissing);
+$missingRead = $pMissing->read('https://wiki.example', 'dm_key', 'p-missing');
+expect('docmost read missing id returns error', ($missingRead['error'] ?? '') === 'read_failed');
+
 if ($failed) {
     fwrite(STDERR, "$failed failed\n");
     exit(1);

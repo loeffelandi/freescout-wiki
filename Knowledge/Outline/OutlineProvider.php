@@ -108,7 +108,7 @@ class OutlineProvider implements KnowledgeProvider
         $result = $this->client->call($baseUrl, $teamApiKey, 'documents.info', [
             'id' => (string) $documentId,
         ]);
-        if (!$result['ok'] || !is_array($result['data'])) {
+        if (!$result['ok'] || !is_array($result['data']) || empty($result['data']['id'])) {
             return [
                 'error' => $result['error'] ?: 'read_failed',
             ];
@@ -378,7 +378,7 @@ class OutlineProvider implements KnowledgeProvider
         }
 
         $result = $this->client->call($baseUrl, $teamApiKey, 'documents.create', $body);
-        if (!$result['ok'] || !is_array($result['data'])) {
+        if (!$result['ok'] || !is_array($result['data']) || empty($result['data']['id'])) {
             return [
                 'error' => $result['error'] ?: 'create_failed',
             ];

@@ -7,6 +7,34 @@ namespace Modules\Wiki\Knowledge;
  */
 class CurlHttpTransport implements HttpTransport
 {
+    /** @var int */
+    protected $timeout;
+
+    /**
+     * @param int $timeout
+     */
+    public function __construct($timeout = 10)
+    {
+        $this->timeout = max(1, (int) $timeout);
+    }
+
+    /**
+     * @return int
+     */
+    public function timeout()
+    {
+        return $this->timeout;
+    }
+
+    /**
+     * @param int $timeout
+     * @return self
+     */
+    public function withTimeout($timeout)
+    {
+        return new self($timeout);
+    }
+
     /**
      * {@inheritdoc}
      */
@@ -73,7 +101,7 @@ class CurlHttpTransport implements HttpTransport
             CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_MAXREDIRS => 0,
             CURLOPT_CONNECTTIMEOUT => 5,
-            CURLOPT_TIMEOUT => 10,
+            CURLOPT_TIMEOUT => $this->timeout,
         ];
         if ($payload !== null) {
             $opts[CURLOPT_POSTFIELDS] = $payload;

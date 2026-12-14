@@ -199,7 +199,14 @@
     "Based on ticket": "Basis: Ticket",
     "Regenerate": "Neu generieren",
     "Previous answers": "Bisherige Antworten",
-    "Remove from history": "Aus Verlauf entfernen"
+    "Remove from history": "Aus Verlauf entfernen",
+    "Mailbox": "Postfach",
+    "Save": "Speichern",
+    "Saved": "Gespeichert",
+    "Base URL must be an https URL with a host.": "Basis-URL muss eine https-URL mit Host sein.",
+    "Beta providers are untested against live instances. See docs/providers.md in the Wiki module for formats and how to help validate them.": "Beta-Provider sind gegen Live-Instanzen noch ungetestet. Siehe docs/providers.md im Wiki-Modul für Formate und wie du beim Validieren helfen kannst.",
+    "The API key looks like a URL. Paste the service account API key, not the base URL.": "Der API-Schlüssel sieht wie eine URL aus. Trage den Service-Account-API-Schlüssel ein, nicht die Basis-URL.",
+    "This article will be readable on the internet without login. This provider cannot set an automatic expiry; revoke the share in the wiki when finished.": "Dieser Artikel ist danach ohne Anmeldung im Internet lesbar. Dieser Provider unterstützt kein automatisches Ablaufdatum; widerrufe die Freigabe im Wiki, wenn sie nicht mehr benötigt wird."
 }
 
 

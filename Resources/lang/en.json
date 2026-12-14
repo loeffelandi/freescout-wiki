@@ -199,7 +199,14 @@
     "Based on ticket": "Based on ticket",
     "Regenerate": "Regenerate",
     "Previous answers": "Previous answers",
-    "Remove from history": "Remove from history"
+    "Remove from history": "Remove from history",
+    "Mailbox": "Mailbox",
+    "Save": "Save",
+    "Saved": "Saved",
+    "Base URL must be an https URL with a host.": "Base URL must be an https URL with a host.",
+    "Beta providers are untested against live instances. See docs/providers.md in the Wiki module for formats and how to help validate them.": "Beta providers are untested against live instances. See docs/providers.md in the Wiki module for formats and how to help validate them.",
+    "The API key looks like a URL. Paste the service account API key, not the base URL.": "The API key looks like a URL. Paste the service account API key, not the base URL.",
+    "This article will be readable on the internet without login. This provider cannot set an automatic expiry; revoke the share in the wiki when finished.": "This article will be readable on the internet without login. This provider cannot set an automatic expiry; revoke the share in the wiki when finished."
 }
 
 

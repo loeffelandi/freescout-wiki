@@ -590,6 +590,19 @@
         var testUrl = $list.data('test-url');
 
         function upsertTeamRow($card, team) {
+            $list.find('.wiki-provider-card').not($card).each(function () {
+                var $otherCard = $(this);
+                var $stale = $otherCard.find('.wiki-provider-team[data-team-id="' + team.id + '"]');
+                if ($stale.length) {
+                    $stale.remove();
+                    if (!$otherCard.find('.wiki-provider-team').length) {
+                        $otherCard.find('.wiki-provider-teams').html(
+                            '<li class="text-muted wiki-provider-teams-empty">' +
+                            wikiEscapeHtml(@json(__('No teams attached yet.'))) + '</li>'
+                        );
+                    }
+                }
+            });
             var $ul = $card.find('.wiki-provider-teams');
             $ul.find('.wiki-provider-teams-empty').remove();
             var $existing = $ul.find('.wiki-provider-team[data-team-id="' + team.id + '"]');
@@ -829,6 +842,19 @@
         var testUrl = $list.data('test-url');
 
         function upsertMailboxRow($card, mailbox) {
+            $list.find('.wiki-provider-card').not($card).each(function () {
+                var $otherCard = $(this);
+                var $stale = $otherCard.find('.wiki-provider-mailbox[data-mailbox-id="' + mailbox.id + '"]');
+                if ($stale.length) {
+                    $stale.remove();
+                    if (!$otherCard.find('.wiki-provider-mailbox').length) {
+                        $otherCard.find('.wiki-provider-mailboxes').html(
+                            '<li class="text-muted wiki-provider-mailboxes-empty">' +
+                            wikiEscapeHtml(@json(__('No mailboxes attached yet.'))) + '</li>'
+                        );
+                    }
+                }
+            });
             var $ul = $card.find('.wiki-provider-mailboxes');
             $ul.find('.wiki-provider-mailboxes-empty').remove();
             var $existing = $ul.find('.wiki-provider-mailbox[data-mailbox-id="' + mailbox.id + '"]');

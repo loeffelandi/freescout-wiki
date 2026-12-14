@@ -13,9 +13,10 @@ class WikiAskRunner
      * @param array<string, mixed> $params
      * @param object $http HTTP transport with postJson/getJson
      * @param callable $searchFn function(string $query): array{hits?:array}
+     * @param callable|null $readFn function(array $hit): string document text, empty to keep the snippet
      * @return array<string, mixed>
      */
-    public static function run($conversationId, $scopeHash, array $params, $http, callable $searchFn)
+    public static function run($conversationId, $scopeHash, #[\SensitiveParameter] array $params, $http, callable $searchFn, callable $readFn = null)
     {
         $cid = (int) $conversationId;
         $scope = (string) $scopeHash;
@@ -49,6 +50,14 @@ class WikiAskRunner
         $model = (string) ($params['model'] ?? '');
         $systemPrompt = isset($params['system_prompt']) ? (string) $params['system_prompt'] : '';
 
+        if ($endpoint === '' || $model === '' || $apiKey === '') {
+            return [
+                'status' => 'error',
+                'error' => 'ai_incomplete',
+                'ai_error' => true,
+            ];
+        }
+
         $rewrite = WikiAsk::rewriteQuery($http, $endpoint, $apiKey, $model, $question);
         if (isset($rewrite['error'])) {
             return [
@@ -64,19 +73,23 @@ class WikiAskRunner
             $search = [];
         }
         $hits = isset($search['hits']) && is_array($search['hits']) ? $search['hits'] : [];
+        $searchErrors = isset($search['errors']) && is_array($search['errors']) ? $search['errors'] : [];
 
         if (!$hits) {
             $emptyMsg = WikiAsk::nothingFoundMessage();
             $emptyHtml = WikiAsk::answerHtml($emptyMsg);
-            $entry = WikiAskCacheStore::storeEntry($cid, $scope, $requestHash, [
-                'from_ticket' => $fromTicket,
-                'thread_id' => $threadId,
-                'question' => $fromTicket ? '' : $question,
-                'search_query' => $searchQuery,
-                'answer' => $emptyMsg,
-                'answer_html' => $emptyHtml,
-                'sources' => [],
-            ]);
+            $entry = null;
+            if (!$searchErrors) {
+                $entry = WikiAskCacheStore::storeEntry($cid, $scope, $requestHash, [
+                    'from_ticket' => $fromTicket,
+                    'thread_id' => $threadId,
+                    'question' => $fromTicket ? '' : $question,
+                    'search_query' => $searchQuery,
+                    'answer' => $emptyMsg,
+                    'answer_html' => $emptyHtml,
+                    'sources' => [],
+                ]);
+            }
 
             return array_merge([
                 'status' => 'success',
@@ -90,13 +103,15 @@ class WikiAskRunner
             ], $search);
         }
 
+        $promptHits = $readFn ? WikiAsk::attachDocumentText($hits, $readFn) : $hits;
+
         $completion = WikiAsk::completeAnswer(
             $http,
             $endpoint,
             $apiKey,
             $model,
             $question,
-            $hits,
+            $promptHits,
             $systemPrompt
         );
         if (isset($completion['error'])) {

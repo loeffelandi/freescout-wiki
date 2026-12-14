@@ -149,7 +149,7 @@ class DraftPlacement
      * @param string $baseUrl
      * @return array{team_id:int,team_name:string,mode:string,can_create:bool,block_reason:?string,place:?array{type:string,id:string}}
      */
-    public static function capability(array $connection, $provider, $baseUrl)
+    public static function capability(#[\SensitiveParameter] array $connection, $provider, $baseUrl)
     {
         $mode = isset($connection['draft_mode']) ? (string) $connection['draft_mode'] : '';
         $teamId = isset($connection['team_id']) ? (int) $connection['team_id'] : 0;

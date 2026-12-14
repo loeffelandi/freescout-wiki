@@ -93,7 +93,7 @@ class WikiTicketController extends Controller
         }
 
         $baseUrl = !empty($connections[0]['base_url']) ? (string) $connections[0]['base_url'] : '';
-        $result = $access->readFirst($user, $baseUrl, $provider, $teamId, $providerId, $documentId, $mailboxId, $ticketConnections);
+        $result = $access->readFirstFromConnections($connections, $baseUrl, $provider, $documentId);
         if (isset($result['error'])) {
             return response()->json(TeamAccess::scrubSecrets([
                 'status' => 'error',
@@ -155,7 +155,7 @@ class WikiTicketController extends Controller
             'document_id' => $normalized['document_id'],
             'url' => $normalized['url'],
             'title' => $normalized['title'],
-            'collection' => $request->input('collection'),
+            'collection' => LinkInput::normalizeCollection($request->input('collection')),
         ]);
 
         return response()->json(TeamAccess::scrubSecrets([
@@ -281,12 +281,7 @@ class WikiTicketController extends Controller
             $baseUrl,
             $registry->choices()
         );
-        $collection = $request->input('collection');
-        if (is_string($collection)) {
-            $collection = function_exists('mb_substr') ? mb_substr(trim($collection), 0, 255) : substr(trim($collection), 0, 255);
-        } else {
-            $collection = null;
-        }
+        $collection = LinkInput::normalizeCollection($request->input('collection'));
         $linkPayload = null;
         if (is_array($normalized)) {
             $link = WikiLink::linkOnce((int) $conversation->id, [
@@ -464,8 +459,9 @@ class WikiTicketController extends Controller
                 $thread ? (string) ($thread->body ?: '') : ''
             );
         } else {
-            $question = trim((string) $request->input('question', ''));
+            $question = (string) $request->input('question', '');
         }
+        $question = WikiAsk::capQuestion($question);
         if ($question === '') {
             return response()->json(TeamAccess::scrubSecrets([
                 'status' => 'error',
@@ -475,6 +471,25 @@ class WikiTicketController extends Controller
         }
 
         $connections = (new TeamAccess(app(ProviderRegistry::class)))->connectionsForTicket($user, $conversation);
+        if (!$connections) {
+            return response()->json(TeamAccess::scrubSecrets([
+                'status' => 'error',
+                'msg' => __('No wiki connection for this ticket.'),
+                'error' => 'no_connection',
+            ]));
+        }
+
+        $endpoint = InstanceSettings::aiEndpoint();
+        $apiKey = InstanceSettings::aiApiKey();
+        $model = InstanceSettings::aiModel();
+        if ($model === '' || $apiKey === '') {
+            return response()->json(TeamAccess::scrubSecrets([
+                'status' => 'error',
+                'msg' => __('AI endpoint is not configured.'),
+                'error' => 'ai_incomplete',
+            ]));
+        }
+
         $scopeHash = WikiAskCacheStore::scopeHashForConnections($connections);
 
         $result = WikiAskRunner::run(
@@ -485,14 +500,17 @@ class WikiTicketController extends Controller
                 'thread_id' => $threadId,
                 'question' => $question,
                 'force' => $force,
-                'endpoint' => InstanceSettings::aiEndpoint(),
-                'api_key' => InstanceSettings::aiApiKey(),
-                'model' => InstanceSettings::aiModel(),
+                'endpoint' => $endpoint,
+                'api_key' => $apiKey,
+                'model' => $model,
                 'system_prompt' => InstanceSettings::effectiveAiSystemPrompt(),
             ],
             new CurlHttpTransport(),
             function ($searchQuery) use ($user, $conversation) {
                 return TicketPanel::searchNow($user, $conversation, $searchQuery, false);
+            },
+            function ($hit) use ($user, $connections) {
+                return self::documentTextForHit($user, $connections, $hit);
             }
         );
 
@@ -634,7 +652,7 @@ class WikiTicketController extends Controller
                 'document_id' => $normalized['document_id'],
                 'url' => $normalized['url'],
                 'title' => $title,
-                'collection' => $request->input('collection'),
+                'collection' => LinkInput::normalizeCollection($request->input('collection')),
             ]);
         } else {
             $body = e($title);
@@ -647,6 +665,45 @@ class WikiTicketController extends Controller
         return response()->json(TeamAccess::scrubSecrets([
             'status' => 'success',
         ]));
+    }
+
+    /**
+     * Full article text for one search hit. Empty when the document cannot be read.
+     *
+     * @param mixed $user
+     * @param array $connections
+     * @param array $hit
+     * @return string
+     */
+    protected static function documentTextForHit($user, #[\SensitiveParameter] array $connections, array $hit)
+    {
+        $providerId = trim((string) ($hit['provider'] ?? ''));
+        $documentId = trim((string) ($hit['id'] ?? ''));
+        if ($providerId === '' || $documentId === '') {
+            return '';
+        }
+        /** @var ProviderRegistry $registry */
+        $registry = app(ProviderRegistry::class);
+        $provider = $registry->get($providerId);
+        if (!$provider) {
+            return '';
+        }
+        $access = new TeamAccess($registry);
+        $result = $access->readFirst(
+            $user,
+            (string) ($hit['base_url'] ?? ''),
+            $provider,
+            (int) ($hit['team_id'] ?? 0),
+            $providerId,
+            $documentId,
+            (int) ($hit['mailbox_id'] ?? 0),
+            $connections
+        );
+        if (!is_array($result) || isset($result['error'])) {
+            return '';
+        }
+
+        return isset($result['text']) ? (string) $result['text'] : '';
     }
 
     /**

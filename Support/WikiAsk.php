@@ -2,6 +2,7 @@
 
 namespace Modules\Wiki\Support;
 
+use Modules\Wiki\Knowledge\CurlHttpTransport;
 use Modules\Wiki\Knowledge\HttpTransport;
 
 /**
@@ -11,7 +12,9 @@ use Modules\Wiki\Knowledge\HttpTransport;
 class WikiAsk
 {
     const MAX_PREFILL = 800;
+    const MAX_QUESTION_CHARS = 2000;
     const MAX_HIT_CHARS = 1200;
+    const MAX_DOCUMENT_CHARS = 8000;
     const MAX_HITS_FOR_PROMPT = 8;
     const HTTP_TIMEOUT = 45;
 
@@ -196,12 +199,14 @@ class WikiAsk
         if ($extraPrompt === '') {
             $extraPrompt = InstanceSettings::effectiveAiSystemPrompt();
         }
-        $system = 'You answer using only the provided wiki excerpts (numbered [1], [2], ...). '
-            .'If they do not contain the answer, say that nothing relevant was found. '
-            .'Do not invent documents or facts outside the excerpts. '
+        $system = 'You answer using only the provided wiki article texts (numbered [1], [2], ...). '
+            .'Each block is article text, not a search highlight. '
+            .'If they do not contain the answer, say that nothing relevant was found in these articles. '
+            .'Do not invent documents or facts outside the texts. '
+            .'Do not say that excerpts are cut off, incomplete, or truncated, and do not tell the reader to consult other documentation or team pages. '
             .'Write in the same language as the question. '
             .'Format the answer in clean Markdown (short paragraphs, headings, or bullet lists where helpful). '
-            .'Cite used excerpts inline like [1] or [2]. '
+            .'Cite used articles inline like [1] or [2]. '
             .'Do not append a bibliography or source list at the end, because sources are shown separately.';
         if ($extraPrompt !== '') {
             $system .= "\n\nAdditional instructions:\n".$extraPrompt;
@@ -220,8 +225,61 @@ class WikiAsk
     }
 
     /**
+     * Trim and cap an incoming Wiki Ask question to MAX_QUESTION_CHARS.
+     *
+     * @param string $question
+     * @return string
+     */
+    public static function capQuestion($question)
+    {
+        $q = trim((string) $question);
+        if ($q === '') {
+            return '';
+        }
+        if (function_exists('mb_substr')) {
+            return (string) mb_substr($q, 0, self::MAX_QUESTION_CHARS, 'UTF-8');
+        }
+
+        return substr($q, 0, self::MAX_QUESTION_CHARS);
+    }
+
+    /**
+     * Replace search highlights with document text for the hits that enter the prompt.
+     * A failed or empty read keeps the search snippet.
+     *
      * @param array $hits
-     * @return array<int, array{id:string,title:string,provider:string,team_id:int,collection:?string,url:string,base_url:string,open_url:string}>
+     * @param callable $readFn function(array $hit): string
+     * @return array
+     */
+    public static function attachDocumentText(array $hits, callable $readFn)
+    {
+        $out = [];
+        $index = 0;
+        foreach ($hits as $hit) {
+            if (!is_array($hit)) {
+                continue;
+            }
+            if ($index < self::MAX_HITS_FOR_PROMPT) {
+                $text = '';
+                try {
+                    $text = $readFn($hit);
+                } catch (\Throwable $e) {
+                    $text = '';
+                }
+                if (is_string($text) && trim($text) !== '') {
+                    $hit['text'] = $text;
+                }
+            }
+            $out[] = $hit;
+            $index++;
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param array $hits
+     * @return array<int, array{id:string,title:string,provider:string,team_id:int,mailbox_id:int,collection:?string,url:string,base_url:string,open_url:string}>
      */
     public static function sourceList(array $hits)
     {
@@ -230,7 +288,7 @@ class WikiAsk
         foreach (array_slice($hits, 0, self::MAX_HITS_FOR_PROMPT) as $hit) {
             $id = isset($hit['id']) ? (string) $hit['id'] : '';
             $provider = isset($hit['provider']) ? (string) $hit['provider'] : 'outline';
-            $key = $provider.':'.$id;
+            $key = TeamAccess::dedupeConfigKey($hit).':'.$id;
             if ($id === '' || isset($seen[$key])) {
                 continue;
             }
@@ -340,18 +398,42 @@ class WikiAsk
         $blocks = [];
         foreach (array_slice($hits, 0, self::MAX_HITS_FOR_PROMPT) as $i => $hit) {
             $title = isset($hit['title']) ? (string) $hit['title'] : '';
-            $snippet = isset($hit['snippet']) ? (string) $hit['snippet'] : '';
-            $snippet = trim(html_entity_decode(strip_tags($snippet), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
-            if (function_exists('mb_substr')) {
-                $snippet = (string) mb_substr($snippet, 0, self::MAX_HIT_CHARS, 'UTF-8');
-            } else {
-                $snippet = substr($snippet, 0, self::MAX_HIT_CHARS);
-            }
+            $hasDocument = isset($hit['text']) && trim((string) $hit['text']) !== '';
+            $body = $hasDocument ? (string) $hit['text'] : (isset($hit['snippet']) ? (string) $hit['snippet'] : '');
+            $body = self::clipText($body, $hasDocument ? self::MAX_DOCUMENT_CHARS : self::MAX_HIT_CHARS);
             $n = $i + 1;
-            $blocks[] = '['.$n.'] '.$title."\n".$snippet;
+            $blocks[] = '['.$n.'] '.$title."\n".$body;
         }
 
         return implode("\n\n", $blocks);
+    }
+
+    /**
+     * Plain-text clip. A document that fits is returned whole, without an ellipsis.
+     *
+     * @param string $text
+     * @param int $limit
+     * @return string
+     */
+    protected static function clipText($text, $limit)
+    {
+        $text = trim(html_entity_decode(strip_tags((string) $text), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        $limit = max(1, (int) $limit);
+        $length = function_exists('mb_strlen') ? mb_strlen($text, 'UTF-8') : strlen($text);
+        if ($length <= $limit) {
+            return $text;
+        }
+        $cut = function_exists('mb_substr')
+            ? (string) mb_substr($text, 0, $limit, 'UTF-8')
+            : substr($text, 0, $limit);
+        $breakAt = function_exists('mb_strrpos') ? mb_strrpos($cut, "\n", 0, 'UTF-8') : strrpos($cut, "\n");
+        if ($breakAt !== false && $breakAt > (int) ($limit * 0.6)) {
+            $cut = function_exists('mb_substr')
+                ? (string) mb_substr($cut, 0, $breakAt, 'UTF-8')
+                : substr($cut, 0, $breakAt);
+        }
+
+        return rtrim($cut);
     }
 
     /**
@@ -381,8 +463,8 @@ class WikiAsk
             ],
         ];
 
-        if ($http instanceof \Modules\Wiki\Knowledge\CurlHttpTransport) {
-            $response = self::postJsonLong($url, $apiKey, $body);
+        if ($http instanceof CurlHttpTransport) {
+            $response = $http->withTimeout(self::HTTP_TIMEOUT)->postJson($url, $apiKey, $body);
         } else {
             $response = $http->postJson($url, $apiKey, $body);
         }
@@ -462,8 +544,8 @@ class WikiAsk
         }
 
         $url = self::modelsUrl($endpoint);
-        if ($http instanceof \Modules\Wiki\Knowledge\CurlHttpTransport) {
-            $response = self::getJsonLong($url, $apiKey);
+        if ($http instanceof CurlHttpTransport) {
+            $response = $http->withTimeout(self::HTTP_TIMEOUT)->requestJson('GET', $url, 'Bearer '.$apiKey, null);
         } else {
             $response = $http->requestJson('GET', $url, 'Bearer '.$apiKey, null);
         }
@@ -507,116 +589,5 @@ class WikiAsk
         sort($models, SORT_STRING | SORT_FLAG_CASE);
 
         return ['ok' => true, 'models' => $models];
-    }
-
-    /**
-     * Longer GET for /models (CurlHttpTransport defaults to 10s).
-     *
-     * @param string $url
-     * @param string $apiKey
-     * @return array{status:int, body:array|null, raw:string, error:?string}
-     */
-    protected static function getJsonLong($url, #[\SensitiveParameter] $apiKey)
-    {
-        $url = trim((string) $url);
-        if (!preg_match('#^https://#i', $url)) {
-            return ['status' => 0, 'body' => null, 'raw' => '', 'error' => 'https_required'];
-        }
-        $ch = curl_init($url);
-        if ($ch === false) {
-            return ['status' => 0, 'body' => null, 'raw' => '', 'error' => 'curl_init_failed'];
-        }
-        curl_setopt_array($ch, [
-            CURLOPT_HTTPGET => true,
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_HTTPHEADER => [
-                'Accept: application/json',
-                'Authorization: Bearer '.$apiKey,
-            ],
-            CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
-            CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTPS,
-            CURLOPT_FOLLOWLOCATION => false,
-            CURLOPT_MAXREDIRS => 0,
-            CURLOPT_CONNECTTIMEOUT => 5,
-            CURLOPT_TIMEOUT => self::HTTP_TIMEOUT,
-        ]);
-        $raw = curl_exec($ch);
-        $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        $curlError = curl_error($ch);
-        if ($raw === false) {
-            return [
-                'status' => $status,
-                'body' => null,
-                'raw' => '',
-                'error' => $curlError !== '' ? $curlError : 'curl_exec_failed',
-            ];
-        }
-        $decoded = json_decode($raw, true);
-
-        return [
-            'status' => $status,
-            'body' => is_array($decoded) ? $decoded : null,
-            'raw' => (string) $raw,
-            'error' => null,
-        ];
-    }
-
-    /**
-     * Longer timeout for model calls (CurlHttpTransport defaults to 10s).
-     *
-     * @param string $url
-     * @param string $apiKey
-     * @param array $body
-     * @return array{status:int, body:array|null, raw:string, error:?string}
-     */
-    protected static function postJsonLong($url, #[\SensitiveParameter] $apiKey, array $body)
-    {
-        $url = trim((string) $url);
-        if (!preg_match('#^https://#i', $url)) {
-            return ['status' => 0, 'body' => null, 'raw' => '', 'error' => 'https_required'];
-        }
-        $payload = json_encode($body);
-        if ($payload === false) {
-            return ['status' => 0, 'body' => null, 'raw' => '', 'error' => 'json_encode_failed'];
-        }
-        $ch = curl_init($url);
-        if ($ch === false) {
-            return ['status' => 0, 'body' => null, 'raw' => '', 'error' => 'curl_init_failed'];
-        }
-        curl_setopt_array($ch, [
-            CURLOPT_POST => true,
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_HTTPHEADER => [
-                'Content-Type: application/json',
-                'Accept: application/json',
-                'Authorization: Bearer '.$apiKey,
-            ],
-            CURLOPT_POSTFIELDS => $payload,
-            CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
-            CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTPS,
-            CURLOPT_FOLLOWLOCATION => false,
-            CURLOPT_MAXREDIRS => 0,
-            CURLOPT_CONNECTTIMEOUT => 5,
-            CURLOPT_TIMEOUT => self::HTTP_TIMEOUT,
-        ]);
-        $raw = curl_exec($ch);
-        $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        $curlError = curl_error($ch);
-        if ($raw === false) {
-            return [
-                'status' => $status,
-                'body' => null,
-                'raw' => '',
-                'error' => $curlError !== '' ? $curlError : 'curl_exec_failed',
-            ];
-        }
-        $decoded = json_decode($raw, true);
-
-        return [
-            'status' => $status,
-            'body' => is_array($decoded) ? $decoded : null,
-            'raw' => (string) $raw,
-            'error' => null,
-        ];
     }
 }

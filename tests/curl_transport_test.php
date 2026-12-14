@@ -6,6 +6,9 @@ use Modules\Wiki\Knowledge\CurlHttpTransport;
 use Modules\Wiki\Knowledge\Fake\FakeHttpTransport;
 
 $http = new CurlHttpTransport();
+expect('default timeout is 10', $http->timeout() === 10);
+$longHttp = $http->withTimeout(45);
+expect('withTimeout returns custom timeout', $longHttp->timeout() === 45 && $http->timeout() === 10);
 $httpResult = $http->postJson('http://knowledge.example.com/api/auth.info', 'ol_api_should_not_leave', []);
 expect('http url rejected', $httpResult['error'] === 'https_required' && $httpResult['status'] === 0);
 

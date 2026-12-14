@@ -11,9 +11,13 @@ use Modules\Wiki\Knowledge\ProviderRegistry;
 class ProviderConfigs
 {
     const OPTION_KEY = 'wiki.provider_configs';
+    const LEGACY_MIGRATED_OPTION = 'wiki.legacy_migrated';
 
     /** @var array|null in-memory store for unit tests */
     protected static $memory = null;
+
+    /** @var bool|null in-memory legacy migration flag for unit tests */
+    protected static $legacyMigratedMemory = null;
 
     /**
      * @param array|null $rows null clears override
@@ -22,6 +26,7 @@ class ProviderConfigs
     public static function useMemory($rows = [])
     {
         self::$memory = is_array($rows) ? $rows : [];
+        self::$legacyMigratedMemory = false;
     }
 
     /**
@@ -30,6 +35,7 @@ class ProviderConfigs
     public static function clearMemory()
     {
         self::$memory = null;
+        self::$legacyMigratedMemory = null;
     }
 
     /**
@@ -232,30 +238,37 @@ class ProviderConfigs
     }
 
     /**
-     * Teams bound to a named provider config (no API keys).
+     * Teams bound to any named provider config, grouped by provider_config_id (single Team::getTeams() call).
      *
-     * @param string $id
-     * @return array<int, array{id:int,name:string,has_key:bool,draft_mode:string,draft_place_type:string,draft_place_id:string}>
+     * @param callable|null $teamsLoader function(): list of teams
+     * @return array<string, array<int, array{id:int,name:string,has_key:bool,draft_mode:string,draft_place_type:string,draft_place_id:string,draft_publish_policy:string}>>
      */
-    public static function teamsForConfig($id)
+    public static function teamsGroupedByConfig($teamsLoader = null)
     {
-        $id = trim((string) $id);
-        if ($id === '' || !class_exists('\Team') || !method_exists('\Team', 'getTeams')) {
+        if ($teamsLoader !== null) {
+            $teams = call_user_func($teamsLoader);
+        } elseif (class_exists('\Team') && method_exists('\Team', 'getTeams')) {
+            $teams = \Team::getTeams();
+        } else {
             return [];
         }
-        $out = [];
-        foreach (\Team::getTeams() as $team) {
+        if (!is_array($teams) && !($teams instanceof \Traversable)) {
+            return [];
+        }
+
+        $grouped = [];
+        foreach ($teams as $team) {
             $meta = method_exists($team, 'getMeta') ? $team->getMeta(TeamConnection::META_KEY) : null;
             if (!is_array($meta)) {
                 continue;
             }
-            $cid = isset($meta['provider_config_id']) ? (string) $meta['provider_config_id'] : '';
-            if ($cid !== $id) {
+            $cid = isset($meta['provider_config_id']) ? trim((string) $meta['provider_config_id']) : '';
+            if ($cid === '') {
                 continue;
             }
             $connection = TeamConnection::get($team);
             $public = TeamConnection::publicView($connection);
-            $out[] = [
+            $grouped[$cid][] = [
                 'id' => (int) $team->id,
                 'name' => (string) $team->first_name,
                 'has_key' => $public ? !empty($public['has_key']) : false,
@@ -266,7 +279,25 @@ class ProviderConfigs
             ];
         }
 
-        return $out;
+        return $grouped;
+    }
+
+    /**
+     * Teams bound to a named provider config (no API keys).
+     *
+     * @param string $id
+     * @param callable|null $teamsLoader
+     * @return array<int, array{id:int,name:string,has_key:bool,draft_mode:string,draft_place_type:string,draft_place_id:string,draft_publish_policy:string}>
+     */
+    public static function teamsForConfig($id, $teamsLoader = null)
+    {
+        $id = trim((string) $id);
+        if ($id === '') {
+            return [];
+        }
+        $grouped = self::teamsGroupedByConfig($teamsLoader);
+
+        return isset($grouped[$id]) ? $grouped[$id] : [];
     }
 
     /**
@@ -302,6 +333,47 @@ class ProviderConfigs
     }
 
     /**
+     * Mailboxes bound to any named provider config, grouped by provider_config_id (single Mailbox::all() call).
+     *
+     * @param callable|null $mailboxesLoader function(): list of mailboxes with getMeta
+     * @return array<string, array<int, array{id:int,name:string,has_key:bool,draft_mode:string,draft_place_type:string,draft_place_id:string,draft_publish_policy:string}>>
+     */
+    public static function mailboxesGroupedByConfig($mailboxesLoader = null)
+    {
+        $mailboxes = $mailboxesLoader
+            ? call_user_func($mailboxesLoader)
+            : self::defaultMailboxes();
+        if (!is_array($mailboxes) && !($mailboxes instanceof \Traversable)) {
+            return [];
+        }
+
+        $grouped = [];
+        foreach ($mailboxes as $mailbox) {
+            $meta = method_exists($mailbox, 'getMeta') ? $mailbox->getMeta(TeamConnection::META_KEY) : null;
+            if (!is_array($meta)) {
+                continue;
+            }
+            $cid = isset($meta['provider_config_id']) ? trim((string) $meta['provider_config_id']) : '';
+            if ($cid === '') {
+                continue;
+            }
+            $connection = MailboxConnection::get($mailbox);
+            $public = MailboxConnection::publicView($connection);
+            $grouped[$cid][] = [
+                'id' => (int) (isset($mailbox->id) ? $mailbox->id : 0),
+                'name' => isset($mailbox->name) ? (string) $mailbox->name : (string) (isset($mailbox->id) ? $mailbox->id : ''),
+                'has_key' => $public ? !empty($public['has_key']) : false,
+                'draft_mode' => $public ? (string) $public['draft_mode'] : '',
+                'draft_place_type' => $public ? (string) $public['draft_place_type'] : '',
+                'draft_place_id' => $public ? (string) $public['draft_place_id'] : '',
+                'draft_publish_policy' => $public ? (string) $public['draft_publish_policy'] : '',
+            ];
+        }
+
+        return $grouped;
+    }
+
+    /**
      * Mailboxes bound to a named provider config (no API keys).
      *
      * @param string $id
@@ -314,36 +386,9 @@ class ProviderConfigs
         if ($id === '') {
             return [];
         }
-        $mailboxes = $mailboxesLoader
-            ? call_user_func($mailboxesLoader)
-            : self::defaultMailboxes();
-        if (!is_array($mailboxes) && !($mailboxes instanceof \Traversable)) {
-            return [];
-        }
-        $out = [];
-        foreach ($mailboxes as $mailbox) {
-            $meta = method_exists($mailbox, 'getMeta') ? $mailbox->getMeta(TeamConnection::META_KEY) : null;
-            if (!is_array($meta)) {
-                continue;
-            }
-            $cid = isset($meta['provider_config_id']) ? (string) $meta['provider_config_id'] : '';
-            if ($cid !== $id) {
-                continue;
-            }
-            $connection = MailboxConnection::get($mailbox);
-            $public = MailboxConnection::publicView($connection);
-            $out[] = [
-                'id' => (int) (isset($mailbox->id) ? $mailbox->id : 0),
-                'name' => isset($mailbox->name) ? (string) $mailbox->name : (string) (isset($mailbox->id) ? $mailbox->id : ''),
-                'has_key' => $public ? !empty($public['has_key']) : false,
-                'draft_mode' => $public ? (string) $public['draft_mode'] : '',
-                'draft_place_type' => $public ? (string) $public['draft_place_type'] : '',
-                'draft_place_id' => $public ? (string) $public['draft_place_id'] : '',
-                'draft_publish_policy' => $public ? (string) $public['draft_publish_policy'] : '',
-            ];
-        }
+        $grouped = self::mailboxesGroupedByConfig($mailboxesLoader);
 
-        return $out;
+        return isset($grouped[$id]) ? $grouped[$id] : [];
     }
 
     /**
@@ -398,15 +443,185 @@ class ProviderConfigs
     }
 
     /**
+     * Validate all provider delete/update/new changes before mutating storage.
+     *
+     * @param array $incoming
+     * @param ProviderRegistry|null $registry
+     * @param callable|null $referenceCounter
+     * @return array{ok:true}|array{ok:false,error:string}
+     */
+    public static function applySettingsChanges(array $incoming, ?ProviderRegistry $registry = null, $referenceCounter = null)
+    {
+        $all = self::all();
+        $byId = [];
+        foreach ($all as $row) {
+            $byId[$row['id']] = $row;
+        }
+
+        $deletes = [];
+        if (!empty($incoming['wiki.provider_configs_delete']) && is_array($incoming['wiki.provider_configs_delete'])) {
+            foreach ($incoming['wiki.provider_configs_delete'] as $deleteId) {
+                $did = trim((string) $deleteId);
+                if ($did === '' || !isset($byId[$did])) {
+                    continue;
+                }
+                $refs = $referenceCounter
+                    ? (int) call_user_func($referenceCounter, $did)
+                    : self::countReferences($did);
+                if ($refs > 0) {
+                    return ['ok' => false, 'error' => 'in_use'];
+                }
+                $deletes[$did] = true;
+            }
+        }
+
+        $updates = [];
+        if (isset($incoming['wiki.provider_configs']) && is_array($incoming['wiki.provider_configs'])) {
+            foreach ($incoming['wiki.provider_configs'] as $row) {
+                if (!is_array($row)) {
+                    continue;
+                }
+                $id = isset($row['id']) ? trim((string) $row['id']) : '';
+                if ($id === '' || isset($deletes[$id])) {
+                    continue;
+                }
+                if (!isset($byId[$id])) {
+                    return ['ok' => false, 'error' => 'not_found'];
+                }
+                $validated = self::validateRowData([
+                    'label' => (string) ($row['label'] ?? ''),
+                    'type' => (string) ($row['type'] ?? ''),
+                    'base_url' => (string) ($row['base_url'] ?? ''),
+                ], $registry);
+                if (empty($validated['ok'])) {
+                    return $validated;
+                }
+                $updates[$id] = array_merge(['id' => $id], $validated['row']);
+            }
+        }
+
+        $newRow = null;
+        if (isset($incoming['wiki.provider_config_new']) && is_array($incoming['wiki.provider_config_new'])) {
+            $new = $incoming['wiki.provider_config_new'];
+            $newLabel = trim((string) ($new['label'] ?? ''));
+            $newType = trim((string) ($new['type'] ?? ''));
+            $newUrl = trim((string) ($new['base_url'] ?? ''));
+            if ($newLabel !== '' || $newType !== '' || $newUrl !== '') {
+                $validated = self::validateRowData([
+                    'label' => $newLabel,
+                    'type' => $newType,
+                    'base_url' => $newUrl,
+                ], $registry);
+                if (empty($validated['ok'])) {
+                    return $validated;
+                }
+                $newRow = array_merge(['id' => self::newId()], $validated['row']);
+            }
+        }
+
+        if (!$deletes && !$updates && $newRow === null) {
+            return ['ok' => true];
+        }
+
+        $next = [];
+        foreach ($all as $row) {
+            $id = $row['id'];
+            if (isset($deletes[$id])) {
+                continue;
+            }
+            $next[] = isset($updates[$id]) ? $updates[$id] : $row;
+        }
+        if ($newRow !== null) {
+            $next[] = $newRow;
+        }
+
+        self::persist($next);
+
+        return ['ok' => true];
+    }
+
+    /**
+     * @param array{label:string,type:string,base_url:string} $data
+     * @param ProviderRegistry|null $registry
+     * @return array{ok:true,row:array{label:string,type:string,base_url:string}}|array{ok:false,error:string}
+     */
+    protected static function validateRowData(array $data, ?ProviderRegistry $registry = null)
+    {
+        $label = trim((string) ($data['label'] ?? ''));
+        $type = strtolower(trim((string) ($data['type'] ?? '')));
+        $baseUrl = trim((string) ($data['base_url'] ?? ''));
+
+        if ($label === '') {
+            return ['ok' => false, 'error' => 'missing_label'];
+        }
+        if ($type === '' || $type === 'fake') {
+            return ['ok' => false, 'error' => 'invalid_type'];
+        }
+        if ($registry && !$registry->get($type)) {
+            return ['ok' => false, 'error' => 'unknown_type'];
+        }
+        if (!InstanceSettings::isValidBaseUrl($baseUrl)) {
+            return ['ok' => false, 'error' => 'invalid_base_url'];
+        }
+
+        return [
+            'ok' => true,
+            'row' => [
+                'label' => $label,
+                'type' => $type,
+                'base_url' => rtrim($baseUrl, '/'),
+            ],
+        ];
+    }
+
+    /**
+     * @return bool
+     */
+    public static function isLegacyMigrated()
+    {
+        if (self::$memory !== null) {
+            return !empty(self::$legacyMigratedMemory);
+        }
+
+        return class_exists('\Option') && (string) \Option::get(self::LEGACY_MIGRATED_OPTION, '') === '1';
+    }
+
+    /**
+     * @return void
+     */
+    protected static function markLegacyMigrated()
+    {
+        if (self::$memory !== null) {
+            self::$legacyMigratedMemory = true;
+
+            return;
+        }
+        if (class_exists('\Option')) {
+            \Option::set(self::LEGACY_MIGRATED_OPTION, '1');
+        }
+    }
+
+    /**
      * Create configs from legacy wiki.base_url + team provider types; rewrite team meta.
+     * Runs once when the legacy migration guard is enabled (default in boot()).
      *
      * @param ProviderRegistry|null $registry
      * @param callable|null $teamsLoader function(): list of teams
      * @param callable|null $baseUrlLoader function(): string
-     * @return array{created:int,updated_teams:int}
+     * @param bool|null $respectGuard null defaults to true when using production loaders
+     * @return array{created:int,updated_teams:int,skipped?:bool}
      */
-    public static function migrateFromLegacy(?ProviderRegistry $registry = null, $teamsLoader = null, $baseUrlLoader = null)
+    public static function migrateFromLegacy(?ProviderRegistry $registry = null, $teamsLoader = null, $baseUrlLoader = null, $respectGuard = null)
     {
+        $useGuard = $respectGuard !== null ? (bool) $respectGuard : ($teamsLoader === null && $baseUrlLoader === null);
+        if ($useGuard && self::isLegacyMigrated()) {
+            return [
+                'created' => 0,
+                'updated_teams' => 0,
+                'skipped' => true,
+            ];
+        }
+
         $baseUrl = $baseUrlLoader
             ? trim((string) call_user_func($baseUrlLoader))
             : InstanceSettings::baseUrl();
@@ -472,11 +687,13 @@ class ProviderConfigs
                 ], $registry);
                 if (!empty($res['ok']) && !empty($res['config']['id'])) {
                     $byType[$type] = $res['config']['id'];
+                    $knownIds[$res['config']['id']] = true;
                     $created++;
                 }
             }
         }
 
+        $pendingLegacy = 0;
         foreach ($teams as $team) {
             $meta = method_exists($team, 'getMeta') ? $team->getMeta(TeamConnection::META_KEY) : null;
             if (!is_array($meta)) {
@@ -487,7 +704,11 @@ class ProviderConfigs
                 continue;
             }
             $type = isset($meta['provider']) ? strtolower(trim((string) $meta['provider'])) : '';
-            if ($type === '' || empty($byType[$type])) {
+            if ($type === '') {
+                continue;
+            }
+            if (empty($byType[$type])) {
+                $pendingLegacy++;
                 continue;
             }
             $meta['provider_config_id'] = $byType[$type];
@@ -499,6 +720,10 @@ class ProviderConfigs
                 }
                 $updated++;
             }
+        }
+
+        if ($baseUrl === '' || ($pendingLegacy === 0 && !empty($knownIds))) {
+            self::markLegacyMigrated();
         }
 
         return [

@@ -36,7 +36,7 @@ class MailboxConnection
      * @param array $data
      * @return true|string
      */
-    public static function save($mailbox, array $data)
+    public static function save($mailbox, #[\SensitiveParameter] array $data)
     {
         return TeamConnection::save($mailbox, $data);
     }
@@ -54,7 +54,7 @@ class MailboxConnection
      * @param array|null $connection
      * @return array|null
      */
-    public static function publicView($connection)
+    public static function publicView(#[\SensitiveParameter] $connection)
     {
         return TeamConnection::publicView($connection);
     }

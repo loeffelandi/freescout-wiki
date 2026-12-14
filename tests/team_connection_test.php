@@ -86,6 +86,36 @@ $keep = TeamConnection::save($user, [
 ]);
 expect('blank key keeps previous', $keep === true && TeamConnection::get($user)['api_key'] === 'secret-key');
 
+$createdB = ProviderConfigs::upsert([
+    'label' => 'Outline B',
+    'type' => 'outline',
+    'base_url' => 'https://wiki-b.example.com',
+], $registry);
+$configIdB = $createdB['config']['id'];
+
+$switchBlank = TeamConnection::save($user, [
+    'provider_config_id' => $configIdB,
+    'api_key' => '',
+]);
+expect('switch config without new key rejected', $switchBlank === 'incomplete');
+expect('switch reject keeps old config and key', TeamConnection::get($user)['provider_config_id'] === $configId && TeamConnection::get($user)['api_key'] === 'secret-key');
+
+$switchMasked = TeamConnection::save($user, [
+    'provider_config_id' => $configIdB,
+    'api_key' => '********',
+]);
+expect('switch config with masked key rejected', $switchMasked === 'incomplete');
+expect('test resolve blocks key reuse across configs', TeamConnection::resolveApiKeyForConfig('', TeamConnection::get($user), $createdB['config']) === '');
+expect('test resolve blocks masked key reuse across configs', TeamConnection::resolveApiKeyForConfig('********', TeamConnection::get($user), $createdB['config']) === '');
+expect('test resolve allows key reuse on same config', TeamConnection::resolveApiKeyForConfig('', TeamConnection::get($user), $created['config']) === 'secret-key');
+expect('test resolve uses explicit new key on different config', TeamConnection::resolveApiKeyForConfig('new-key-b', TeamConnection::get($user), $createdB['config']) === 'new-key-b');
+
+$switchWithKey = TeamConnection::save($user, [
+    'provider_config_id' => $configIdB,
+    'api_key' => 'new-key-b',
+]);
+expect('switch config with explicit new key succeeds', $switchWithKey === true && TeamConnection::get($user)['provider_config_id'] === $configIdB && TeamConnection::get($user)['api_key'] === 'new-key-b');
+
 $user2 = new MetaUser();
 $fixedOk = TeamConnection::save($user2, [
     'provider_config_id' => $configId,

@@ -116,6 +116,66 @@ $mig2 = ProviderConfigs::migrateFromLegacy($registry, function () {
 });
 expect('second migration no-op', ($mig2['created'] ?? -1) === 0);
 
+// Guard option stops subsequent calls from scanning teams
+ProviderConfigs::useMemory([]);
+$scanCount = 0;
+$guardedLoader = function () use (&$scanCount, $teamA) {
+    $scanCount++;
+    $teamA->meta['wiki'] = ['provider' => 'outline', 'api_key' => 'enc:x'];
+
+    return [$teamA];
+};
+$g1 = ProviderConfigs::migrateFromLegacy($registry, $guardedLoader, function () {
+    return 'https://knowledge.example.com';
+}, true);
+expect('guarded first run migrated', ($g1['created'] ?? 0) === 1 && ($g1['updated_teams'] ?? 0) === 1 && $scanCount === 1);
+expect('legacy migrated flag set', ProviderConfigs::isLegacyMigrated() === true);
+$g2 = ProviderConfigs::migrateFromLegacy($registry, $guardedLoader, function () {
+    return 'https://knowledge.example.com';
+}, true);
+expect('guarded second run skips team loader', !empty($g2['skipped']) && $scanCount === 1);
+
+// Atomic settings batch validation (missing_label on update, no partial writes)
+ProviderConfigs::useMemory([]);
+$aRes = ProviderConfigs::upsert([
+    'label' => 'Alpha',
+    'type' => 'outline',
+    'base_url' => 'https://alpha.example.com',
+], $registry);
+$bRes = ProviderConfigs::upsert([
+    'label' => 'Beta',
+    'type' => 'outline',
+    'base_url' => 'https://beta.example.com',
+], $registry);
+$aId = $aRes['config']['id'];
+$bId = $bRes['config']['id'];
+
+$badBatch = ProviderConfigs::applySettingsChanges([
+    'wiki.provider_configs' => [
+        ['id' => $aId, 'label' => 'Alpha Renamed', 'type' => 'outline', 'base_url' => 'https://alpha2.example.com'],
+        ['id' => $bId, 'label' => '   ', 'type' => 'outline', 'base_url' => 'https://beta.example.com'],
+    ],
+    'wiki.provider_config_new' => [
+        'label' => 'Gamma',
+        'type' => 'outline',
+        'base_url' => 'https://gamma.example.com',
+    ],
+], $registry);
+expect('update missing_label rejected', empty($badBatch['ok']) && ($badBatch['error'] ?? '') === 'missing_label');
+expect('atomic reject leaves Alpha unchanged', (ProviderConfigs::get($aId)['label'] ?? '') === 'Alpha' && count(ProviderConfigs::all()) === 2);
+
+$goodBatch = ProviderConfigs::applySettingsChanges([
+    'wiki.provider_configs' => [
+        ['id' => $aId, 'label' => 'Alpha Renamed', 'type' => 'outline', 'base_url' => 'https://alpha2.example.com'],
+    ],
+    'wiki.provider_config_new' => [
+        'label' => 'Gamma',
+        'type' => 'outline',
+        'base_url' => 'https://gamma.example.com',
+    ],
+], $registry);
+expect('valid batch applies update and create', !empty($goodBatch['ok']) && (ProviderConfigs::get($aId)['label'] ?? '') === 'Alpha Renamed' && count(ProviderConfigs::all()) === 3);
+
 // Mailbox references
 if (!function_exists('encrypt')) {
     function encrypt($value)
@@ -212,6 +272,32 @@ $afterMove = ProviderConfigs::mailboxesForConfig($mboxConfigId, $loader);
 expect('mailbox moved off config', count($afterMove) === 0);
 $onOther = ProviderConfigs::mailboxesForConfig($otherId, $loader);
 expect('mailbox on other config', count($onOther) === 1);
+
+// Grouped mailbox & team queries load once instead of N+1 per config.
+$mboxCalls = 0;
+$groupedMboxes = ProviderConfigs::mailboxesGroupedByConfig(function () use (&$mboxCalls, $boxBound, $boxFree) {
+    $mboxCalls++;
+
+    return [$boxBound, $boxFree];
+});
+expect('mailboxesGroupedByConfig loads once', $mboxCalls === 1);
+expect('mailboxesGroupedByConfig groups by config id', count($groupedMboxes[$otherId] ?? []) === 1 && empty($groupedMboxes[$mboxConfigId]));
+
+$teamCalls = 0;
+$teamA = new class {
+    public $id = 21;
+    public $first_name = 'Support';
+    public $meta = [];
+    public function getMeta($k) { return $this->meta[$k] ?? null; }
+};
+$teamA->meta['wiki'] = ['provider_config_id' => $mboxConfigId, 'provider' => 'outline', 'api_key' => 'enc:team-a'];
+$groupedTeams = ProviderConfigs::teamsGroupedByConfig(function () use (&$teamCalls, $teamA) {
+    $teamCalls++;
+
+    return [$teamA];
+});
+expect('teamsGroupedByConfig loads once', $teamCalls === 1);
+expect('teamsGroupedByConfig groups by config id', count($groupedTeams[$mboxConfigId] ?? []) === 1);
 
 ProviderConfigs::clearMemory();
 

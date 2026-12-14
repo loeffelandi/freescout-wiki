@@ -81,6 +81,54 @@ expect('wrong conversation delete returns false', WikiAskCacheStore::deleteForSc
 expect('valid delete removes only matching entry', WikiAskCacheStore::deleteForScope(42, $scopeIt, $reqNginx) === true);
 expect('remaining history has ticket entry only', count(WikiAskCacheStore::historyForScope(42, $scopeIt)) === 1);
 
+// Task 4.4: scopeHashForConnections incorporates provider_config_id / provider|base_url
+$scopeCfgA = WikiAskCacheStore::scopeHashForConnections([
+    ['team_id' => 15, 'mailbox_id' => 0, 'provider_config_id' => 'cfg-a', 'provider' => 'outline', 'base_url' => 'https://a.example'],
+]);
+$scopeCfgB = WikiAskCacheStore::scopeHashForConnections([
+    ['team_id' => 15, 'mailbox_id' => 0, 'provider_config_id' => 'cfg-b', 'provider' => 'outline', 'base_url' => 'https://b.example'],
+]);
+$scopeCfgSameOrder = WikiAskCacheStore::scopeHashForConnections([
+    ['team_id' => 0, 'mailbox_id' => 5, 'provider_config_id' => 'cfg-m'],
+    ['team_id' => 15, 'mailbox_id' => 0, 'provider_config_id' => 'cfg-a'],
+]);
+$scopeCfgFlippedOrder = WikiAskCacheStore::scopeHashForConnections([
+    ['team_id' => 15, 'mailbox_id' => 0, 'provider_config_id' => 'cfg-a'],
+    ['team_id' => 0, 'mailbox_id' => 5, 'provider_config_id' => 'cfg-m'],
+]);
+expect('scope hash changes when provider config changes on same team', $scopeCfgA !== $scopeCfgB);
+expect('scope hash is order independent for team + mailbox + config', $scopeCfgSameOrder === $scopeCfgFlippedOrder);
+
+// Task 4.4: transient wiki search errors do NOT cache "nothing found"
+WikiAskCacheStore::useMemory([]);
+$okAiHttp = new \Modules\Wiki\Knowledge\Fake\FakeHttpTransport();
+$okAiHttp->responses['chat/completions'] = [
+    'status' => 200,
+    'body' => ['choices' => [['message' => ['content' => 'vpn']]]],
+    'raw' => '',
+    'error' => null,
+];
+$transientRes = \Modules\Wiki\Support\WikiAskRunner::run(77, $scopeCfgA, [
+    'question' => 'VPN timeout?',
+    'endpoint' => 'https://ai.example/v1',
+    'api_key' => 'sk-test',
+    'model' => 'gpt-test',
+], $okAiHttp, function () {
+    return ['hits' => [], 'errors' => [['team_id' => 15, 'error' => 'http_502']]];
+});
+expect('transient search error returns empty answer without caching entry', ($transientRes['status'] ?? '') === 'success' && !empty($transientRes['empty']) && array_key_exists('entry', $transientRes) && $transientRes['entry'] === null);
+expect('transient search error wrote zero cache rows', WikiAskCacheStore::historyForScope(77, $scopeCfgA) === []);
+
+$cleanEmptyRes = \Modules\Wiki\Support\WikiAskRunner::run(77, $scopeCfgA, [
+    'question' => 'Truly missing topic?',
+    'endpoint' => 'https://ai.example/v1',
+    'api_key' => 'sk-test',
+    'model' => 'gpt-test',
+], $okAiHttp, function () {
+    return ['hits' => [], 'errors' => []];
+});
+expect('clean zero-hit search still caches entry', !empty($cleanEmptyRes['entry']) && count(WikiAskCacheStore::historyForScope(77, $scopeCfgA)) === 1);
+
 WikiAskCacheStore::clearMemory();
 
 if ($failed) {

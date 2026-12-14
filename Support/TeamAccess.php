@@ -162,7 +162,7 @@ class TeamAccess
      * @param string $query
      * @return array{hits: array, errors: array}
      */
-    public function searchConnections(array $connections, $query)
+    public function searchConnections(#[\SensitiveParameter] array $connections, $query)
     {
         $hits = [];
         $errors = [];
@@ -255,7 +255,7 @@ class TeamAccess
      * @param array|null $connections
      * @return array
      */
-    public function readConnections($user, $teamId, $providerId, $mailboxId = 0, $connections = null)
+    public function readConnections($user, $teamId, $providerId, $mailboxId = 0, #[\SensitiveParameter] $connections = null)
     {
         $list = $connections !== null ? $connections : $this->connectionsForUser($user);
         $preferred = [];
@@ -284,6 +284,42 @@ class TeamAccess
     }
 
     /**
+     * Read with the first pre-ordered connection key that the provider accepts.
+     *
+     * @param array $connections
+     * @param string $baseUrl
+     * @param KnowledgeProvider $provider
+     * @param string $documentId
+     * @return array
+     */
+    public function readFirstFromConnections(
+        #[\SensitiveParameter] array $connections,
+        $baseUrl,
+        KnowledgeProvider $provider,
+        $documentId
+    ) {
+        $last = ['error' => 'no_access'];
+        foreach ($connections as $connection) {
+            $url = !empty($connection['base_url']) ? (string) $connection['base_url'] : (string) $baseUrl;
+            if (!InstanceSettings::isValidBaseUrl($url)) {
+                $last = ['error' => 'invalid_base_url'];
+                continue;
+            }
+            $result = $provider->read($url, $connection['api_key'], $documentId);
+            if (!isset($result['error'])) {
+                $result['team_id'] = (int) ($connection['team_id'] ?? 0);
+                $result['mailbox_id'] = (int) ($connection['mailbox_id'] ?? 0);
+                $result['base_url'] = $url;
+
+                return $result;
+            }
+            $last = $result;
+        }
+
+        return $last;
+    }
+
+    /**
      * Read with the first connection key that the provider accepts.
      *
      * @param mixed $user
@@ -304,27 +340,14 @@ class TeamAccess
         $providerId,
         $documentId,
         $mailboxId = 0,
-        $connections = null
+        #[\SensitiveParameter] $connections = null
     ) {
-        $last = ['error' => 'no_access'];
-        foreach ($this->readConnections($user, $teamId, $providerId, $mailboxId, $connections) as $connection) {
-            $url = !empty($connection['base_url']) ? (string) $connection['base_url'] : (string) $baseUrl;
-            if (!InstanceSettings::isValidBaseUrl($url)) {
-                $last = ['error' => 'invalid_base_url'];
-                continue;
-            }
-            $result = $provider->read($url, $connection['api_key'], $documentId);
-            if (!isset($result['error'])) {
-                $result['team_id'] = (int) ($connection['team_id'] ?? 0);
-                $result['mailbox_id'] = (int) ($connection['mailbox_id'] ?? 0);
-                $result['base_url'] = $url;
-
-                return $result;
-            }
-            $last = $result;
-        }
-
-        return $last;
+        return $this->readFirstFromConnections(
+            $this->readConnections($user, $teamId, $providerId, $mailboxId, $connections),
+            $baseUrl,
+            $provider,
+            $documentId
+        );
     }
 
     /**
@@ -375,7 +398,7 @@ class TeamAccess
      * @param array{team_id:int,mailbox_id:int,team_name:string} $ids
      * @return array
      */
-    protected static function normalizeConnectionRow(array $connection, array $ids)
+    protected static function normalizeConnectionRow(#[\SensitiveParameter] array $connection, array $ids)
     {
         return [
             'team_id' => (int) $ids['team_id'],

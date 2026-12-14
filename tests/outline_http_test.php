@@ -61,6 +61,30 @@ $failProvider = new OutlineProvider($failHttp);
 $failedSearch = $failProvider->search('https://knowledge.example.com', 'bad-key', 'x');
 expect('search error surfaced', $failedSearch['error'] !== null && $failedSearch['hits'] === []);
 
+// Defensive missing id on HTTP 200 read and createDraft
+$missingHttp = new FakeHttpTransport();
+$missingHttp->responses['documents.info'] = [
+    'status' => 200,
+    'body' => ['ok' => true, 'data' => ['title' => 'No ID']],
+    'raw' => '',
+    'error' => null,
+];
+$missingHttp->responses['documents.create'] = [
+    'status' => 200,
+    'body' => ['ok' => true, 'data' => ['title' => 'No ID']],
+    'raw' => '',
+    'error' => null,
+];
+$missingProvider = new OutlineProvider($missingHttp);
+$mRead = $missingProvider->read('https://knowledge.example.com', 'team-key', 'd-none');
+expect('outline read missing id returns error', ($mRead['error'] ?? '') === 'read_failed');
+$mCreate = $missingProvider->createDraft('https://knowledge.example.com', 'team-key', [
+    'title' => 'T',
+    'text' => 'B',
+    'collection_id' => 'c1',
+]);
+expect('outline createDraft missing id returns error', ($mCreate['error'] ?? '') === 'create_failed');
+
 if ($failed) {
     fwrite(STDERR, "$failed failed\n");
     exit(1);

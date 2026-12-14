@@ -39,6 +39,35 @@ class CustomerShare
     }
 
     /**
+     * True when URL path matches a known customer share path (Outline /s/... or Docmost /share/...).
+     *
+     * @param string $url
+     * @return bool
+     */
+    public static function isShareUrl($url)
+    {
+        $url = trim((string) $url);
+        if ($url === '') {
+            return false;
+        }
+        $path = (string) parse_url($url, PHP_URL_PATH);
+
+        return (bool) preg_match('#/(?:s|share)/[A-Za-z0-9_-]+/?$#i', $path);
+    }
+
+    /**
+     * True when an incoming customer share URL should replace a stored non-share document URL.
+     *
+     * @param string $existingUrl
+     * @param string $incomingUrl
+     * @return bool
+     */
+    public static function shouldUpgradeLinkUrl($existingUrl, $incomingUrl)
+    {
+        return self::isShareUrl($incomingUrl) && !self::isShareUrl($existingUrl);
+    }
+
+    /**
      * Reject collection / empty document ids.
      *
      * @param string $documentId

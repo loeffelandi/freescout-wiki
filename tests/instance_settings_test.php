@@ -25,6 +25,30 @@ $noDraftProvider = new class {
 };
 expect('provider without draft support forces publish', InstanceSettings::draftPublishPolicy('bookstack', $noDraftProvider) === 'publish');
 
+// AI model array normalization (PHP 8.5 safe) & endpoint comparison
+expect('array ai_model normalized safely', InstanceSettings::normalizeAiModelInput(['  gpt-4o-mini  ', 'other']) === 'gpt-4o-mini');
+expect('string ai_model trimmed', InstanceSettings::normalizeAiModelInput('  claude-3  ') === 'claude-3');
+expect('sameAiEndpoint ignores trailing slash and host case', InstanceSettings::sameAiEndpoint('https://API.OpenAI.com/v1/', 'https://api.openai.com/v1'));
+expect('sameAiEndpoint rejects different host', !InstanceSettings::sameAiEndpoint('https://api.openai.com/v1', 'https://openrouter.ai/api/v1'));
+expect('sameAiEndpoint rejects empty', !InstanceSettings::sameAiEndpoint('', 'https://api.openai.com/v1'));
+
+// Reconcile incoming AI fields prevents persisting rejected values
+$reconciled = InstanceSettings::reconcileAiIncoming([
+    'wiki.ai_endpoint' => 'https://unsaved.example.com/v1',
+    'wiki.ai_model' => '',
+    'wiki.ai_provider' => 'custom',
+], [
+    'endpoint' => 'https://api.openai.com/v1',
+    'model' => 'gpt-4o-mini',
+    'provider' => 'openai',
+]);
+expect('reconcile restores authoritative endpoint', $reconciled['wiki.ai_endpoint'] === 'https://api.openai.com/v1');
+expect('reconcile restores authoritative model', $reconciled['wiki.ai_model'] === 'gpt-4o-mini');
+expect('reconcile restores authoritative provider', $reconciled['wiki.ai_provider'] === 'openai');
+
+$providerSrc = file_get_contents(dirname(__DIR__).'/Providers/WikiServiceProvider.php');
+expect('before_save aggregates errors and reconciles AI fields', strpos($providerSrc, 'ProviderConfigs::applySettingsChanges(') !== false && strpos($providerSrc, 'InstanceSettings::normalizeAiModelInput(') !== false && strpos($providerSrc, 'InstanceSettings::reconcileAiIncoming(') !== false && strpos($providerSrc, "implode(' ', array_unique(\$errors))") !== false);
+
 if ($failed) {
     fwrite(STDERR, "$failed failed\n");
     exit(1);

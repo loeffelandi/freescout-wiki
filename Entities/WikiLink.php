@@ -3,6 +3,7 @@
 namespace Modules\Wiki\Entities;
 
 use Illuminate\Database\Eloquent\Model;
+use Modules\Wiki\Support\CustomerShare;
 
 class WikiLink extends Model
 {
@@ -42,9 +43,8 @@ class WikiLink extends Model
             ->where('document_id', (string) $data['document_id'])
             ->first();
         if ($existing) {
-            // Prefer a customer share URL when one is provided later.
-            if (!empty($data['url']) && strpos((string) $data['url'], '/s/') !== false
-                && strpos((string) $existing->url, '/s/') === false) {
+            // Prefer a customer share URL (Outline /s/ or Docmost /share/) when provided later.
+            if (!empty($data['url']) && CustomerShare::shouldUpgradeLinkUrl((string) $existing->url, (string) $data['url'])) {
                 $existing->url = (string) $data['url'];
                 if (isset($data['title']) && (string) $data['title'] !== '') {
                     $existing->title = (string) $data['title'];

@@ -227,6 +227,31 @@ $outline204Rw = new OutlineProvider($http204Rw);
 $res204Rw = CustomerShare::resolve($outline204Rw, 'https://wiki.example', 'k', 'doc-rw', ['create' => false]);
 expect('truthy share policy allows create', !empty($res204Rw['ok']) && !empty($res204Rw['needs_create']) && !empty($res204Rw['can_create']));
 
+// Docmost /share/ URL recognition across CustomerShare, WikiLink, and ShareSentMarker
+expect('CustomerShare::isShareUrl matches outline /s/', CustomerShare::isShareUrl('https://wiki.example/s/abc123'));
+expect('CustomerShare::isShareUrl matches docmost /share/', CustomerShare::isShareUrl('https://docs.example/share/xyz_99'));
+expect('CustomerShare::isShareUrl rejects normal doc path', !CustomerShare::isShareUrl('https://docs.example/p/xyz_99'));
+expect('WikiLink upgrades docmost internal url to share url', CustomerShare::shouldUpgradeLinkUrl('https://docs.example/p/hello', 'https://docs.example/share/abc123'));
+expect('WikiLink keeps existing docmost share url', !CustomerShare::shouldUpgradeLinkUrl('https://docs.example/share/old1', 'https://docs.example/share/new2'));
+$wikiLinkSrc = file_get_contents(dirname(__DIR__).'/Entities/WikiLink.php');
+expect('WikiLink::linkOnce uses CustomerShare::shouldUpgradeLinkUrl', strpos($wikiLinkSrc, 'CustomerShare::shouldUpgradeLinkUrl(') !== false);
+
+$dmCands = \Modules\Wiki\Support\ShareSentMarker::extractCandidates(
+    'See https://docs.example/share/abc123 and https://other.example/share/evil99',
+    'https://docs.example',
+    [],
+    'docmost'
+);
+expect('extractCandidates detects same-origin docmost share with docmost provider', count($dmCands) === 1 && ($dmCands[0]['url'] ?? '') === 'https://docs.example/share/abc123' && ($dmCands[0]['provider'] ?? '') === 'docmost');
+
+$dmLinkCands = \Modules\Wiki\Support\ShareSentMarker::extractCandidates(
+    'See https://docs.example/share/fromlink',
+    'https://docs.example',
+    [['provider' => 'docmost', 'document_id' => 'p1', 'url' => 'https://docs.example/share/fromlink', 'title' => 'Docmost Guide']],
+    'docmost'
+);
+expect('extractCandidates preserves docmost link metadata', count($dmLinkCands) === 1 && ($dmLinkCands[0]['document_id'] ?? '') === 'p1' && ($dmLinkCands[0]['title'] ?? '') === 'Docmost Guide');
+
 if ($failed) {
     fwrite(STDERR, "$failed failed\n");
     exit(1);

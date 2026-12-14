@@ -85,7 +85,7 @@ class WikiSettingsAjaxController extends Controller
                 'fixed_requires_place' => __('Fixed draft mode needs a place id.'),
                 'invalid_mode' => __('Draft mode must be fixed or free.'),
                 'invalid_place' => __('Place type must be collection or document.'),
-                'key_looks_like_url' => __('The API key looks like a URL. Paste the Outline key, not the base URL.'),
+                'key_looks_like_url' => __('The API key looks like a URL. Paste the service account API key, not the base URL.'),
             ];
 
             return response()->json(TeamAccess::scrubSecrets([
@@ -200,7 +200,7 @@ class WikiSettingsAjaxController extends Controller
                 'fixed_requires_place' => __('Fixed draft mode needs a place id.'),
                 'invalid_mode' => __('Draft mode must be fixed or free.'),
                 'invalid_place' => __('Place type must be collection or document.'),
-                'key_looks_like_url' => __('The API key looks like a URL. Paste the Outline key, not the base URL.'),
+                'key_looks_like_url' => __('The API key looks like a URL. Paste the service account API key, not the base URL.'),
             ];
 
             return response()->json(TeamAccess::scrubSecrets([

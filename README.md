@@ -6,7 +6,8 @@ Connects a knowledge base to FreeScout tickets. On a conversation an agent can s
 
 Docmost, BookStack, and Confluence Cloud ship as beta. They are written from public API docs and have not been tested against a live instance. Credentials and limits are in [docs/providers.md](docs/providers.md).
 
-We are looking for people who run one of those products, or another knowledge base, and can help finish the integration. A useful report is a connection test, search, reading an article, and creating a document, plus what failed and which versions you used. Open an issue or a pull request.
+> [!NOTE]
+> We are looking for people who run one of those products, or another knowledge base, and can help finish the integration. A useful report is a connection test, search, reading an article, and creating a document, plus what failed and which versions you used. Open an issue or a pull request.
 
 ## On a ticket
 

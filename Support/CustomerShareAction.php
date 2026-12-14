@@ -81,7 +81,7 @@ class CustomerShareAction
      * @param array{days?:int,create?:bool,place_type?:string} $options
      * @return array
      */
-    public static function resolveForConnections(ProviderRegistry $registry, array $connections, $fallbackBaseUrl, $documentId, array $options = [])
+    public static function resolveForConnections(ProviderRegistry $registry, #[\SensitiveParameter] array $connections, $fallbackBaseUrl, $documentId, array $options = [])
     {
         if (!$connections) {
             return ['ok' => false, 'error' => 'no_access'];

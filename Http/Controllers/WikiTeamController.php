@@ -6,6 +6,7 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Modules\Wiki\Knowledge\ProviderRegistry;
 use Modules\Wiki\Support\InstanceSettings;
+use Modules\Wiki\Support\MailboxConnection;
 use Modules\Wiki\Support\ProviderConfigs;
 use Modules\Wiki\Support\TeamAccess;
 use Modules\Wiki\Support\TeamConnection;
@@ -96,7 +97,7 @@ class WikiTeamController extends Controller
                 'fixed_requires_place' => __('Fixed draft mode needs a place id.'),
                 'invalid_mode' => __('Draft mode must be fixed or free.'),
                 'invalid_place' => __('Place type must be collection or document.'),
-                'key_looks_like_url' => __('The API key looks like a URL. Paste the Outline key, not the base URL.'),
+                'key_looks_like_url' => __('The API key looks like a URL. Paste the service account API key, not the base URL.'),
                 'invalid_base_url' => __('Base URL must be an https URL with a host.'),
             ];
             $msg = isset($messages[$result]) ? $messages[$result] : __('Could not save.');
@@ -119,14 +120,20 @@ class WikiTeamController extends Controller
         $this->authorizeAdmin();
 
         $configId = trim((string) $request->input('provider_config_id', ''));
+        $teamId = (int) $request->input('team_id', 0);
+        $mailboxId = (int) $request->input('mailbox_id', 0);
+        $existingConnection = null;
+        if ($mailboxId > 0) {
+            $mailbox = MailboxConnection::find($mailboxId);
+            $existingConnection = $mailbox ? MailboxConnection::get($mailbox) : null;
+        } elseif ($teamId > 0 && TeamAccess::teamsAvailable()) {
+            $team = $this->findTeam($teamId);
+            $existingConnection = $team ? TeamConnection::get($team) : null;
+        }
+
         $config = $configId !== '' ? ProviderConfigs::get($configId) : null;
-        if (!$config) {
-            $teamId = (int) $request->input('team_id', 0);
-            $team = $teamId ? $this->findTeam($teamId) : null;
-            $connection = $team ? TeamConnection::get($team) : null;
-            if ($connection && !empty($connection['provider_config_id'])) {
-                $config = ProviderConfigs::get($connection['provider_config_id']);
-            }
+        if (!$config && $configId === '' && $existingConnection && !empty($existingConnection['provider_config_id'])) {
+            $config = ProviderConfigs::get($existingConnection['provider_config_id']);
         }
 
         if (!$config) {
@@ -144,20 +151,11 @@ class WikiTeamController extends Controller
             ]));
         }
 
-        $apiKey = trim((string) $request->input('api_key', ''));
-        $teamId = (int) $request->input('team_id', 0);
-        $mailboxId = (int) $request->input('mailbox_id', 0);
-        if ($apiKey === '' || preg_match('#^\*+$#', $apiKey)) {
-            $connection = null;
-            if ($mailboxId > 0) {
-                $mailbox = \Modules\Wiki\Support\MailboxConnection::find($mailboxId);
-                $connection = $mailbox ? \Modules\Wiki\Support\MailboxConnection::get($mailbox) : null;
-            } elseif ($teamId > 0 && \Modules\Wiki\Support\TeamAccess::teamsAvailable()) {
-                $team = $this->findTeam($teamId);
-                $connection = $team ? TeamConnection::get($team) : null;
-            }
-            $apiKey = $connection ? $connection['api_key'] : '';
-        }
+        $apiKey = TeamConnection::resolveApiKeyForConfig(
+            (string) $request->input('api_key', ''),
+            $existingConnection,
+            $config
+        );
 
         if ($apiKey === '') {
             return response()->json(TeamAccess::scrubSecrets([
@@ -169,7 +167,7 @@ class WikiTeamController extends Controller
         if (InstanceSettings::looksLikeUrl($apiKey)) {
             return response()->json(TeamAccess::scrubSecrets([
                 'status' => 'error',
-                'msg' => __('The API key looks like a URL. Paste the Outline key (starts with ol_api_), not the base URL.'),
+                'msg' => __('The API key looks like a URL. Paste the service account API key, not the base URL.'),
             ]));
         }
 

@@ -69,32 +69,88 @@ class TeamConnection
     }
 
     /**
+     * Only reuse a stored key when the target provider config is unchanged.
+     *
+     * @param array|null $existing
+     * @param string $targetConfigId
+     * @param array|null $targetConfig
+     * @return bool
+     */
+    public static function canReuseStoredKey(#[\SensitiveParameter] $existing, $targetConfigId, $targetConfig = null)
+    {
+        if (!is_array($existing) || empty($existing['api_key'])) {
+            return false;
+        }
+        $targetConfigId = trim((string) $targetConfigId);
+        $existingId = isset($existing['provider_config_id']) ? trim((string) $existing['provider_config_id']) : '';
+        if ($existingId !== '') {
+            return $targetConfigId !== '' && $existingId === $targetConfigId;
+        }
+        if (!is_array($targetConfig)) {
+            return false;
+        }
+        $existingType = strtolower(trim((string) ($existing['provider'] ?? '')));
+        $targetType = strtolower(trim((string) ($targetConfig['type'] ?? '')));
+        $existingUrl = rtrim(strtolower(trim((string) ($existing['base_url'] ?? ''))), '/');
+        $targetUrl = rtrim(strtolower(trim((string) ($targetConfig['base_url'] ?? ''))), '/');
+
+        return $existingType !== '' && $existingUrl !== ''
+            && $existingType === $targetType
+            && $existingUrl === $targetUrl;
+    }
+
+    /**
+     * Resolve an incoming API key against an existing connection for a target config.
+     * Masked or blank inputs never cross to a different provider config.
+     *
+     * @param string $providedKey
+     * @param array|null $existing
+     * @param array|null $targetConfig
+     * @return string
+     */
+    public static function resolveApiKeyForConfig(#[\SensitiveParameter] $providedKey, #[\SensitiveParameter] $existing, $targetConfig)
+    {
+        $key = trim((string) $providedKey);
+        if ($key !== '' && !preg_match('#^\*+$#', $key)) {
+            return $key;
+        }
+        $targetId = is_array($targetConfig) && isset($targetConfig['id']) ? (string) $targetConfig['id'] : '';
+        if (self::canReuseStoredKey($existing, $targetId, $targetConfig)) {
+            return (string) $existing['api_key'];
+        }
+
+        return '';
+    }
+
+    /**
      * @param \App\User $team
      * @param array{provider_config_id?:string,provider?:string,api_key?:string,draft_mode?:string,draft_place_type?:string,draft_place_id?:string} $data
      * @return true|string error code
      */
-    public static function save($team, array $data)
+    public static function save($team, #[\SensitiveParameter] array $data)
     {
         $configId = isset($data['provider_config_id'])
             ? trim((string) $data['provider_config_id'])
             : (isset($data['provider']) ? trim((string) $data['provider']) : '');
-        $apiKey = isset($data['api_key']) ? trim((string) $data['api_key']) : '';
+        $rawApiKey = isset($data['api_key']) ? trim((string) $data['api_key']) : '';
+        $isBlankOrMasked = $rawApiKey === '' || (bool) preg_match('#^\*+$#', $rawApiKey);
 
         $existing = self::get($team);
-        if ($apiKey === '' && $existing) {
-            $apiKey = $existing['api_key'];
+        $config = $configId !== '' ? ProviderConfigs::get($configId) : null;
+
+        if ($configId === '') {
+            return 'incomplete';
+        }
+        if (!$config) {
+            return $isBlankOrMasked ? 'incomplete' : 'unknown_provider_config';
         }
 
-        if ($configId === '' || $apiKey === '') {
+        $apiKey = self::resolveApiKeyForConfig($rawApiKey, $existing, $config);
+        if ($apiKey === '') {
             return 'incomplete';
         }
         if (InstanceSettings::looksLikeUrl($apiKey)) {
             return 'key_looks_like_url';
-        }
-
-        $config = ProviderConfigs::get($configId);
-        if (!$config) {
-            return 'unknown_provider_config';
         }
 
         $modeIn = array_key_exists('draft_mode', $data)
@@ -168,7 +224,7 @@ class TeamConnection
      * @param array|null $connection
      * @return array{provider_config_id:string,provider:string,base_url:string,has_key:bool,draft_mode:string,draft_place_type:string,draft_place_id:string}|null
      */
-    public static function publicView($connection)
+    public static function publicView(#[\SensitiveParameter] $connection)
     {
         if (!$connection) {
             return null;

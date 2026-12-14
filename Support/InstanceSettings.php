@@ -359,6 +359,114 @@ class InstanceSettings
     }
 
     /**
+     * Normalize an AI endpoint URL for comparison (lowercase scheme/host, no trailing slash).
+     *
+     * @param string $url
+     * @return string
+     */
+    public static function normalizeAiEndpoint($url)
+    {
+        $url = trim((string) $url);
+        if ($url === '') {
+            return '';
+        }
+        $parts = parse_url($url);
+        if (!is_array($parts) || empty($parts['scheme']) || empty($parts['host'])) {
+            return rtrim(strtolower($url), '/');
+        }
+        $scheme = strtolower((string) $parts['scheme']);
+        $host = strtolower((string) $parts['host']);
+        $port = isset($parts['port']) ? ':'.(int) $parts['port'] : '';
+        $path = isset($parts['path']) ? rtrim((string) $parts['path'], '/') : '';
+        $query = isset($parts['query']) && $parts['query'] !== '' ? '?'.$parts['query'] : '';
+
+        return $scheme.'://'.$host.$port.$path.$query;
+    }
+
+    /**
+     * True when two non-empty AI endpoint URLs refer to the same normalized endpoint.
+     *
+     * @param string $a
+     * @param string $b
+     * @return bool
+     */
+    public static function sameAiEndpoint($a, $b)
+    {
+        $na = self::normalizeAiEndpoint($a);
+        $nb = self::normalizeAiEndpoint($b);
+
+        return $na !== '' && $nb !== '' && $na === $nb;
+    }
+
+    /**
+     * Resolve an AI API key for a target endpoint. Blank/masked inputs only reuse
+     * the stored key when the requested endpoint matches the stored AI endpoint.
+     *
+     * @param string $endpoint
+     * @param string $providedKey
+     * @param string|null $storedEndpoint
+     * @param string|null $storedKey
+     * @return string
+     */
+    public static function resolveAiKeyForEndpoint(
+        $endpoint,
+        #[\SensitiveParameter] $providedKey,
+        $storedEndpoint = null,
+        #[\SensitiveParameter] $storedKey = null
+    ) {
+        $key = trim((string) $providedKey);
+        if ($key !== '' && !preg_match('#^\*+$#', $key)) {
+            return $key;
+        }
+        $savedEndpoint = $storedEndpoint !== null ? (string) $storedEndpoint : self::aiEndpoint();
+        if (self::sameAiEndpoint($endpoint, $savedEndpoint)) {
+            return $storedKey !== null ? (string) $storedKey : self::aiApiKey();
+        }
+
+        return '';
+    }
+
+    /**
+     * Safely normalize wiki.ai_model input before casting to string (PHP 8.5 safe).
+     *
+     * @param mixed $raw
+     * @return string
+     */
+    public static function normalizeAiModelInput($raw)
+    {
+        if (is_array($raw)) {
+            $raw = reset($raw);
+        }
+
+        return trim((string) $raw);
+    }
+
+    /**
+     * Sync incoming settings array to the authoritative stored AI options so
+     * FreeScout's SettingsController never persists rejected AI values and never
+     * wipes existing valid values when validation fails.
+     *
+     * @param array $incoming
+     * @param array{endpoint:string,model:string,provider:string}|null $authoritative
+     * @return array
+     */
+    public static function reconcileAiIncoming(array $incoming, $authoritative = null)
+    {
+        if (is_array($authoritative)) {
+            $incoming[self::OPTION_AI_ENDPOINT] = (string) ($authoritative['endpoint'] ?? '');
+            $incoming[self::OPTION_AI_MODEL] = (string) ($authoritative['model'] ?? '');
+            $incoming[self::OPTION_AI_PROVIDER] = (string) ($authoritative['provider'] ?? 'custom');
+
+            return $incoming;
+        }
+        $incoming[self::OPTION_AI_ENDPOINT] = self::aiEndpoint();
+        $incoming[self::OPTION_AI_MODEL] = self::aiModel();
+        $incoming[self::OPTION_AI_PROVIDER] = self::aiProvider();
+
+        return $incoming;
+    }
+
+    /**
      * HTTPS URL suitable as OpenAI-compatible API base.
      *
      * @param string $url

@@ -107,7 +107,7 @@ class BookStackProvider implements KnowledgeProvider
     public function read($baseUrl, #[\SensitiveParameter] $teamApiKey, $documentId)
     {
         $result = $this->client->call($baseUrl, $teamApiKey, 'GET', 'pages/'.rawurlencode((string) $documentId));
-        if (!$result['ok'] || !is_array($result['data'])) {
+        if (!$result['ok'] || !is_array($result['data']) || empty($result['data']['id'])) {
             return [
                 'error' => $result['error'] ?: 'read_failed',
             ];
@@ -287,12 +287,14 @@ class BookStackProvider implements KnowledgeProvider
             }
         } elseif (strpos($collectionId, 'chapter:') === 0) {
             $chapterId = (int) substr($collectionId, 8);
+            if ($chapterId <= 0) {
+                return ['error' => 'chapter_unavailable'];
+            }
             $chapter = $this->client->call($baseUrl, $teamApiKey, 'GET', 'chapters/'.rawurlencode((string) $chapterId));
             if (!$chapter['ok'] || !is_array($chapter['data'])) {
                 return ['error' => 'chapter_unavailable'];
             }
             $body['chapter_id'] = $chapterId;
-            $body['book_id'] = isset($chapter['data']['book_id']) ? (int) $chapter['data']['book_id'] : 0;
         } elseif ($collectionId !== '') {
             $body['book_id'] = (int) $collectionId;
         } else {

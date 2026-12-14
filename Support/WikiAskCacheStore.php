@@ -86,39 +86,33 @@ class WikiAskCacheStore
     }
 
     /**
-     * Stable scope for ticket connections (teams + mailboxes).
-     * Team-only scopes keep the historical team-id hash.
+     * Stable scope for ticket connections (teams + mailboxes + provider configs).
+     * Includes each connection's effective provider config key so switching a team
+     * or mailbox to another wiki instance invalidates stale cached answers.
      *
-     * @param array<int, array{team_id?:int,mailbox_id?:int}> $connections
+     * @param array<int, array{team_id?:int,mailbox_id?:int,provider_config_id?:string,provider?:string,base_url?:string}> $connections
      * @return string
      */
     public static function scopeHashForConnections(array $connections)
     {
-        $teamIds = [];
-        $mailboxIds = [];
-        foreach ($connections as $c) {
-            if ((int) ($c['team_id'] ?? 0) > 0) {
-                $teamIds[] = (int) $c['team_id'];
-            }
-            if ((int) ($c['mailbox_id'] ?? 0) > 0) {
-                $mailboxIds[] = (int) $c['mailbox_id'];
-            }
-        }
-        if (!$mailboxIds) {
-            return self::scopeHashForTeamIds($teamIds);
-        }
         $parts = [];
-        foreach ($teamIds as $id) {
-            $n = (int) $id;
-            if ($n > 0) {
-                $parts['t'.$n] = 't'.$n;
+        foreach ($connections as $c) {
+            if (!is_array($c)) {
+                continue;
+            }
+            $mailboxId = (int) ($c['mailbox_id'] ?? 0);
+            $teamId = (int) ($c['team_id'] ?? 0);
+            $cfgKey = TeamAccess::dedupeConfigKey($c);
+            if ($mailboxId > 0) {
+                $token = 'm'.$mailboxId.':'.$cfgKey;
+                $parts[$token] = $token;
+            } elseif ($teamId > 0) {
+                $token = 't'.$teamId.':'.$cfgKey;
+                $parts[$token] = $token;
             }
         }
-        foreach ($mailboxIds as $id) {
-            $n = (int) $id;
-            if ($n > 0) {
-                $parts['m'.$n] = 'm'.$n;
-            }
+        if (!$parts) {
+            return hash('sha256', 'none');
         }
         ksort($parts, SORT_STRING);
 

@@ -69,7 +69,14 @@ class ConfluenceProvider implements KnowledgeProvider
     public function search($baseUrl, #[\SensitiveParameter] $teamApiKey, $query)
     {
         $q = trim((string) $query);
-        $cql = 'type=page AND text~"'.str_replace('"', '', $q).'"';
+        if ($q === '') {
+            return [
+                'hits' => [],
+                'error' => null,
+            ];
+        }
+        $safeQ = str_replace(['\\', '"'], ['\\\\', '\"'], $q);
+        $cql = 'type=page AND text~"'.$safeQ.'"';
         $result = $this->client->call($baseUrl, $teamApiKey, 'GET', 'rest/api/search', null, [
             'cql' => $cql,
             'limit' => 25,
@@ -96,7 +103,7 @@ class ConfluenceProvider implements KnowledgeProvider
             $space = isset($content['space']) && is_array($content['space']) ? $content['space'] : [];
             $webui = '';
             if (isset($content['_links']['webui'])) {
-                $webui = rtrim((string) $baseUrl, '/').(string) $content['_links']['webui'];
+                $webui = $this->webuiUrl($baseUrl, (string) $content['_links']['webui']);
             }
             $hits[] = [
                 'id' => (string) $content['id'],
@@ -123,7 +130,7 @@ class ConfluenceProvider implements KnowledgeProvider
             null,
             ['body-format' => 'export_view']
         );
-        if (!$result['ok'] || !is_array($result['data'])) {
+        if (!$result['ok'] || !is_array($result['data']) || empty($result['data']['id'])) {
             return [
                 'error' => $result['error'] ?: 'read_failed',
             ];
@@ -139,7 +146,7 @@ class ConfluenceProvider implements KnowledgeProvider
 
         $url = '';
         if (isset($page['_links']['webui'])) {
-            $url = rtrim((string) $baseUrl, '/').(string) $page['_links']['webui'];
+            $url = $this->webuiUrl($baseUrl, (string) $page['_links']['webui']);
         }
 
         return [
@@ -278,7 +285,7 @@ class ConfluenceProvider implements KnowledgeProvider
         $rawText = (string) $draft['text'];
         $isHtml = isset($draft['content_format']) && $draft['content_format'] === 'html';
         if ($isHtml) {
-            $storageValue = SimpleHtmlRenderer::render($rawText);
+            $storageValue = SimpleHtmlRenderer::fromHtml($rawText);
         } else {
             $storageValue = '<p>'.nl2br(htmlspecialchars($rawText, ENT_QUOTES, 'UTF-8'), false).'</p>';
         }
@@ -306,7 +313,7 @@ class ConfluenceProvider implements KnowledgeProvider
         $page = $result['data'];
         $url = '';
         if (isset($page['_links']['webui'])) {
-            $url = rtrim((string) $baseUrl, '/').(string) $page['_links']['webui'];
+            $url = $this->webuiUrl($baseUrl, (string) $page['_links']['webui']);
         }
 
         return [
@@ -314,6 +321,32 @@ class ConfluenceProvider implements KnowledgeProvider
             'title' => isset($page['title']) ? (string) $page['title'] : '',
             'url' => $url,
         ];
+    }
+
+    /**
+     * Join Confluence base URL and relative webui path without missing slashes or double /wiki/wiki prefixes.
+     *
+     * @param string $baseUrl
+     * @param string $webui
+     * @return string
+     */
+    protected function webuiUrl($baseUrl, $webui)
+    {
+        $webui = trim((string) $webui);
+        if ($webui === '') {
+            return '';
+        }
+        if (preg_match('#^https?://#i', $webui)) {
+            return $webui;
+        }
+        $base = rtrim(trim((string) $baseUrl), '/');
+        $path = '/'.ltrim($webui, '/');
+        $basePath = rtrim((string) parse_url($base, PHP_URL_PATH), '/');
+        if ($basePath !== '' && ($path === $basePath || strpos($path, $basePath.'/') === 0)) {
+            $path = substr($path, strlen($basePath));
+        }
+
+        return $base.$path;
     }
 
     public function findActiveShare($baseUrl, #[\SensitiveParameter] $teamApiKey, $documentId)

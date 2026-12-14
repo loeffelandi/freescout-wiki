@@ -134,10 +134,12 @@ class WikiServiceProvider extends ServiceProvider
             $settings = [];
             $registry = app(ProviderRegistry::class);
             $teamsAvailable = \Modules\Wiki\Support\TeamAccess::teamsAvailable();
+            $teamsByConfig = $teamsAvailable ? ProviderConfigs::teamsGroupedByConfig() : [];
+            $mailboxesByConfig = ProviderConfigs::mailboxesGroupedByConfig();
             $configs = [];
             foreach (ProviderConfigs::all() as $row) {
-                $teams = $teamsAvailable ? ProviderConfigs::teamsForConfig($row['id']) : [];
-                $mailboxes = ProviderConfigs::mailboxesForConfig($row['id']);
+                $teams = isset($teamsByConfig[$row['id']]) ? $teamsByConfig[$row['id']] : [];
+                $mailboxes = isset($mailboxesByConfig[$row['id']]) ? $mailboxesByConfig[$row['id']] : [];
                 $configs[] = array_merge($row, [
                     'team_count' => count($teams),
                     'teams' => $teams,
@@ -156,6 +158,7 @@ class WikiServiceProvider extends ServiceProvider
             $settings['wiki.attachable_mailboxes_url'] = route('wiki.settings.attachable_mailboxes');
             $settings['wiki.test_url'] = route('wiki.test');
             $typeChoices = [];
+            $providers = [];
             foreach ($registry->all() as $provider) {
                 $id = $provider->id();
                 if ($id === 'fake') {
@@ -166,6 +169,12 @@ class WikiServiceProvider extends ServiceProvider
                     $label .= ' (Beta)';
                 }
                 $typeChoices[$id] = $label;
+                $providers[$id] = [
+                    'id' => $id,
+                    'label' => $label,
+                    'supports_draft' => method_exists($provider, 'supportsUnpublishedDraft') ? $provider->supportsUnpublishedDraft() : false,
+                    'policy' => InstanceSettings::draftPublishPolicy($id, $provider),
+                ];
             }
             $settings['wiki.provider_types'] = $typeChoices;
             $settings['wiki.ai_endpoint'] = InstanceSettings::aiEndpoint();
@@ -178,23 +187,6 @@ class WikiServiceProvider extends ServiceProvider
             $settings['wiki.ai_models_url'] = route('wiki.ai.models');
             $settings['wiki.ai_default_system_prompt'] = InstanceSettings::defaultAiSystemPrompt();
             $settings['wiki.ai_system_prompt'] = InstanceSettings::effectiveAiSystemPrompt();
-            $providers = [];
-            foreach ($registry->all() as $provider) {
-                $id = $provider->id();
-                if ($id === 'fake') {
-                    continue;
-                }
-                $label = $provider->label();
-                if (method_exists($provider, 'isBeta') && $provider->isBeta()) {
-                    $label .= ' (Beta)';
-                }
-                $providers[$id] = [
-                    'id' => $id,
-                    'label' => $label,
-                    'supports_draft' => method_exists($provider, 'supportsUnpublishedDraft') ? $provider->supportsUnpublishedDraft() : false,
-                    'policy' => InstanceSettings::draftPublishPolicy($id, $provider),
-                ];
-            }
             $settings['wiki.draft_providers'] = $providers;
 
             return $settings;
@@ -203,16 +195,15 @@ class WikiServiceProvider extends ServiceProvider
         // Only real options belong here. FreeScout saves every key from this
         // list and deletes any key missing from the POST, which wiped provider
         // configs, the sealed AI key, and the cached model list.
-        \Eventy::addFilter('settings.section_settings', function ($settings, $section) use ($wikiSettingsView) {
+        \Eventy::addFilter('settings.section_settings', function ($settings, $section) {
             if ($section !== 'wiki') {
                 return $settings;
             }
-            $view = $wikiSettingsView();
 
             return [
-                'wiki.ai_endpoint' => $view['wiki.ai_endpoint'],
-                'wiki.ai_model' => $view['wiki.ai_model'],
-                'wiki.ai_provider' => $view['wiki.ai_provider'],
+                'wiki.ai_endpoint' => InstanceSettings::aiEndpoint(),
+                'wiki.ai_model' => InstanceSettings::aiModel(),
+                'wiki.ai_provider' => InstanceSettings::aiProvider(),
                 'wiki.ai_system_prompt' => InstanceSettings::aiSystemPrompt(),
             ];
         }, 20, 2);
@@ -254,78 +245,19 @@ class WikiServiceProvider extends ServiceProvider
             }
 
             $registry = app(ProviderRegistry::class);
-            $configError = null;
+            $errors = [];
 
-            if (!empty($incoming['wiki.provider_configs_delete']) && is_array($incoming['wiki.provider_configs_delete'])) {
-                foreach ($incoming['wiki.provider_configs_delete'] as $deleteId) {
-                    $del = ProviderConfigs::delete((string) $deleteId);
-                    if ($del === 'in_use') {
-                        $configError = __('Cannot delete a provider that is still used by a team or mailbox.');
-                        break;
-                    }
-                }
-            }
-
-            if ($configError === null && isset($incoming['wiki.provider_configs']) && is_array($incoming['wiki.provider_configs'])) {
-                foreach ($incoming['wiki.provider_configs'] as $row) {
-                    if (!is_array($row)) {
-                        continue;
-                    }
-                    $id = isset($row['id']) ? (string) $row['id'] : '';
-                    if ($id === '') {
-                        continue;
-                    }
-                    // Skip rows marked for delete.
-                    $deletes = isset($incoming['wiki.provider_configs_delete']) && is_array($incoming['wiki.provider_configs_delete'])
-                        ? $incoming['wiki.provider_configs_delete']
-                        : [];
-                    if (in_array($id, $deletes, true)) {
-                        continue;
-                    }
-                    $res = ProviderConfigs::upsert([
-                        'id' => $id,
-                        'label' => (string) ($row['label'] ?? ''),
-                        'type' => (string) ($row['type'] ?? ''),
-                        'base_url' => (string) ($row['base_url'] ?? ''),
-                    ], $registry);
-                    if (empty($res['ok'])) {
-                        $err = (string) ($res['error'] ?? '');
-                        $configError = $err === 'invalid_base_url'
-                            ? __('Base URL must be an https URL with a host.')
-                            : ($err === 'unknown_type' || $err === 'invalid_type'
-                                ? __('Unknown provider.')
-                                : __('Could not save provider.'));
-                        break;
-                    }
-                }
-            }
-
-            if ($configError === null && isset($incoming['wiki.provider_config_new']) && is_array($incoming['wiki.provider_config_new'])) {
-                $new = $incoming['wiki.provider_config_new'];
-                $newLabel = trim((string) ($new['label'] ?? ''));
-                $newType = trim((string) ($new['type'] ?? ''));
-                $newUrl = trim((string) ($new['base_url'] ?? ''));
-                if ($newLabel !== '' || $newType !== '' || $newUrl !== '') {
-                    $res = ProviderConfigs::upsert([
-                        'label' => $newLabel,
-                        'type' => $newType,
-                        'base_url' => $newUrl,
-                    ], $registry);
-                    if (empty($res['ok'])) {
-                        $err = (string) ($res['error'] ?? '');
-                        $configError = $err === 'invalid_base_url'
-                            ? __('Base URL must be an https URL with a host.')
-                            : ($err === 'missing_label'
-                                ? __('Display name is required.')
-                                : ($err === 'unknown_type' || $err === 'invalid_type'
-                                    ? __('Unknown provider.')
-                                    : __('Could not save provider.')));
-                    }
-                }
-            }
-
-            if ($configError !== null) {
-                $request->session()->flash('flash_error', $configError);
+            $configRes = ProviderConfigs::applySettingsChanges($incoming, $registry);
+            if (empty($configRes['ok'])) {
+                $err = (string) ($configRes['error'] ?? '');
+                $configMessages = [
+                    'in_use' => __('Cannot delete a provider that is still used by a team or mailbox.'),
+                    'invalid_base_url' => __('Base URL must be an https URL with a host.'),
+                    'missing_label' => __('Display name is required.'),
+                    'unknown_type' => __('Unknown provider.'),
+                    'invalid_type' => __('Unknown provider.'),
+                ];
+                $errors[] = $configMessages[$err] ?? __('Could not save provider.');
             }
 
             if (isset($incoming['wiki.draft_publish_policies']) && is_array($incoming['wiki.draft_publish_policies'])) {
@@ -342,10 +274,7 @@ class WikiServiceProvider extends ServiceProvider
                 InstanceSettings::saveDraftPublishPolicies($toSave);
             }
             $endpoint = isset($incoming['wiki.ai_endpoint']) ? trim((string) $incoming['wiki.ai_endpoint']) : '';
-            $model = isset($incoming['wiki.ai_model']) ? trim((string) $incoming['wiki.ai_model']) : '';
-            if (is_array($model)) {
-                $model = trim((string) reset($model));
-            }
+            $model = InstanceSettings::normalizeAiModelInput($incoming['wiki.ai_model'] ?? '');
             $provider = isset($incoming['wiki.ai_provider']) ? trim((string) $incoming['wiki.ai_provider']) : '';
             $apiKey = isset($incoming['wiki.ai_api_key']) ? trim((string) $incoming['wiki.ai_api_key']) : '';
             if ($apiKey === '********') {
@@ -363,8 +292,16 @@ class WikiServiceProvider extends ServiceProvider
                     'missing_ai_model' => __('AI model is required when an endpoint is set.'),
                     'missing_ai_key' => __('AI API key is required when an endpoint is set.'),
                 ];
-                $request->session()->flash('flash_error', $messages[$saved] ?? __('Could not save AI settings.'));
+                $errors[] = $messages[$saved] ?? __('Could not save AI settings.');
             }
+
+            if ($errors) {
+                $request->session()->flash('flash_error', implode(' ', array_unique($errors)));
+            }
+
+            // Reconcile AI fields to authoritative stored values so FreeScout's
+            // SettingsController never saves rejected values or wipes valid ones.
+            $incoming = InstanceSettings::reconcileAiIncoming($incoming);
 
             // The API key is sealed above. Drop it so FreeScout does not store
             // the plaintext. Endpoint, model and provider stay in the request:
