@@ -13,6 +13,8 @@ $registry->register(new OutlineProvider());
 expect('fake registered', $registry->get('fake') instanceof FakeProvider);
 expect('outline registered', $registry->get('outline') instanceof OutlineProvider);
 expect('unknown missing', $registry->get('docmost') === null);
+expect('fake has renderHtml', method_exists($registry->get('fake'), 'renderHtml'));
+expect('outline has readerCssClass', $registry->get('outline')->readerCssClass() === 'wiki-provider-outline');
 
 $coreFile = file_get_contents(dirname(__DIR__).'/Support/TeamAccess.php');
 expect('core does not import Outline client', strpos($coreFile, 'OutlineClient') === false);

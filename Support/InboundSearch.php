@@ -25,7 +25,7 @@ class InboundSearch
         }
 
         $baseUrl = InstanceSettings::baseUrl();
-        if ($baseUrl === '') {
+        if (!InstanceSettings::isValidBaseUrl($baseUrl)) {
             return;
         }
 

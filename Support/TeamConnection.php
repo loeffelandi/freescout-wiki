@@ -12,7 +12,7 @@ class TeamConnection
 
     /**
      * @param \App\User $team
-     * @return array{provider:string,api_key:string}|null
+     * @return array{provider:string,api_key:string,draft_mode:string,draft_place_type:string,draft_place_id:string}|null
      */
     public static function get($team)
     {
@@ -29,15 +29,23 @@ class TeamConnection
             return null;
         }
 
+        $mode = isset($meta['draft_mode']) ? (string) $meta['draft_mode'] : '';
+        $placeType = isset($meta['draft_place_type']) ? (string) $meta['draft_place_type'] : '';
+        $placeId = isset($meta['draft_place_id']) ? (string) $meta['draft_place_id'] : '';
+
         return [
             'provider' => $provider,
             'api_key' => $apiKey,
+            'draft_mode' => DraftPlacement::isValidMode($mode) ? $mode : '',
+            'draft_place_type' => $placeType,
+            'draft_place_id' => $placeId,
+            'settings_rev' => isset($meta['settings_rev']) ? (string) $meta['settings_rev'] : '',
         ];
     }
 
     /**
      * @param \App\User $team
-     * @param array{provider:string,api_key:string} $data
+     * @param array{provider:string,api_key?:string,draft_mode?:string,draft_place_type?:string,draft_place_id?:string} $data
      * @return true|string error code
      */
     public static function save($team, array $data)
@@ -53,11 +61,42 @@ class TeamConnection
         if ($provider === '' || $apiKey === '') {
             return 'incomplete';
         }
+        if (InstanceSettings::looksLikeUrl($apiKey)) {
+            return 'key_looks_like_url';
+        }
 
-        $team->setMeta(self::META_KEY, [
+        $modeIn = array_key_exists('draft_mode', $data)
+            ? (string) $data['draft_mode']
+            : ($existing ? (string) $existing['draft_mode'] : '');
+        $placeTypeIn = array_key_exists('draft_place_type', $data)
+            ? (string) $data['draft_place_type']
+            : ($existing ? (string) $existing['draft_place_type'] : '');
+        $placeIdIn = array_key_exists('draft_place_id', $data)
+            ? (string) $data['draft_place_id']
+            : ($existing ? (string) $existing['draft_place_id'] : '');
+
+        $draftMeta = [
+            'draft_mode' => '',
+            'draft_place_type' => '',
+            'draft_place_id' => '',
+        ];
+        if (trim($modeIn) !== '') {
+            $normalized = DraftPlacement::normalize($modeIn, $placeTypeIn, $placeIdIn);
+            if (!is_array($normalized)) {
+                return $normalized;
+            }
+            $draftMeta = [
+                'draft_mode' => $normalized['mode'],
+                'draft_place_type' => $normalized['place_type'],
+                'draft_place_id' => $normalized['place_id'],
+            ];
+        }
+
+        $team->setMeta(self::META_KEY, array_merge([
             'provider' => $provider,
-            'api_key' => encrypt($apiKey),
-        ]);
+            'api_key' => self::sealKey($apiKey),
+            'settings_rev' => (string) microtime(true),
+        ], $draftMeta));
         $team->save();
 
         return true;
@@ -67,7 +106,7 @@ class TeamConnection
      * Public view of a connection without the API key.
      *
      * @param array|null $connection
-     * @return array{provider:string,has_key:bool}|null
+     * @return array{provider:string,has_key:bool,draft_mode:string,draft_place_type:string,draft_place_id:string}|null
      */
     public static function publicView($connection)
     {
@@ -78,6 +117,9 @@ class TeamConnection
         return [
             'provider' => $connection['provider'],
             'has_key' => $connection['api_key'] !== '',
+            'draft_mode' => isset($connection['draft_mode']) ? (string) $connection['draft_mode'] : '',
+            'draft_place_type' => isset($connection['draft_place_type']) ? (string) $connection['draft_place_type'] : '',
+            'draft_place_id' => isset($connection['draft_place_id']) ? (string) $connection['draft_place_id'] : '',
         ];
     }
 
@@ -85,15 +127,43 @@ class TeamConnection
      * @param string $stored
      * @return string
      */
-    protected static function decryptKey($stored)
+    /**
+     * @param string $apiKey
+     * @return string
+     */
+    protected static function sealKey(#[\SensitiveParameter] $apiKey)
+    {
+        if (class_exists('\Helper') && method_exists('\Helper', 'encrypt')) {
+            return (string) \Helper::encrypt($apiKey);
+        }
+
+        return (string) encrypt($apiKey);
+    }
+
+    /**
+     * Decrypt or return empty. Never fall back to the stored raw value.
+     *
+     * @param string $stored
+     * @return string
+     */
+    protected static function decryptKey(#[\SensitiveParameter] $stored)
     {
         if ($stored === '') {
             return '';
         }
         try {
-            return (string) decrypt($stored);
+            if (class_exists('\Helper') && method_exists('\Helper', 'decrypt')) {
+                $value = \Helper::decrypt($stored, null, false, false);
+            } else {
+                $value = decrypt($stored);
+            }
         } catch (\Throwable $e) {
-            return (string) $stored;
+            return '';
         }
+        if (!is_string($value) || $value === '') {
+            return '';
+        }
+
+        return $value;
     }
 }

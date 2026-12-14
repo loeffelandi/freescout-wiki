@@ -31,11 +31,44 @@ class InstanceSettings
     }
 
     /**
+     * HTTPS URL with a host. Rejects http, javascript, and userinfo.
+     *
+     * @param string $url
+     * @return bool
+     */
+    public static function isValidBaseUrl($url)
+    {
+        $url = trim((string) $url);
+        if (!preg_match('#^https://#i', $url)) {
+            return false;
+        }
+        if (preg_match('/[\s\x00-\x1f]/', $url)) {
+            return false;
+        }
+        $parts = parse_url($url);
+        if (!is_array($parts) || empty($parts['host'])) {
+            return false;
+        }
+        if (isset($parts['user']) || isset($parts['pass'])) {
+            return false;
+        }
+        if (strtolower((string) $parts['scheme']) !== 'https') {
+            return false;
+        }
+
+        return filter_var($url, FILTER_VALIDATE_URL) !== false;
+    }
+
+    /**
      * @param string $baseUrl
      * @return void
      */
     public static function save($baseUrl)
     {
-        \Option::set(self::OPTION_BASE_URL, trim((string) $baseUrl));
+        $baseUrl = trim((string) $baseUrl);
+        if (!self::isValidBaseUrl($baseUrl)) {
+            return;
+        }
+        \Option::set(self::OPTION_BASE_URL, $baseUrl);
     }
 }

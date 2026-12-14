@@ -54,4 +54,19 @@ Route::group([
         'uses' => 'WikiTicketController@note',
         'laroute' => true,
     ])->name('wiki.ticket.note');
+
+    Route::post('/wiki/ticket/draft-tree', [
+        'uses' => 'WikiTicketController@draftTree',
+        'laroute' => true,
+    ])->name('wiki.ticket.draft_tree');
+
+    Route::post('/wiki/ticket/draft', [
+        'uses' => 'WikiTicketController@draftCreate',
+        'laroute' => true,
+    ])->name('wiki.ticket.draft');
+
+    Route::post('/wiki/ticket/share', [
+        'uses' => 'WikiTicketController@share',
+        'laroute' => true,
+    ])->name('wiki.ticket.share');
 });

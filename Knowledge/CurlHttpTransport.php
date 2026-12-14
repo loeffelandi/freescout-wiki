@@ -10,8 +10,18 @@ class CurlHttpTransport implements HttpTransport
     /**
      * {@inheritdoc}
      */
-    public function postJson($url, $apiKey, array $body)
+    public function postJson($url, #[\SensitiveParameter] $apiKey, array $body)
     {
+        $url = trim((string) $url);
+        if (!preg_match('#^https://#i', $url)) {
+            return [
+                'status' => 0,
+                'body' => null,
+                'raw' => '',
+                'error' => 'https_required',
+            ];
+        }
+
         $payload = json_encode($body);
         if ($payload === false) {
             return [
@@ -41,7 +51,12 @@ class CurlHttpTransport implements HttpTransport
                 'Authorization: Bearer '.$apiKey,
             ],
             CURLOPT_POSTFIELDS => $payload,
-            CURLOPT_TIMEOUT => 30,
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
+            CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTPS,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_MAXREDIRS => 0,
+            CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_TIMEOUT => 10,
         ]);
 
         $raw = curl_exec($ch);

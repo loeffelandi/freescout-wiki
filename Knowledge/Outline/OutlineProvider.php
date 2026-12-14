@@ -34,7 +34,7 @@ class OutlineProvider implements KnowledgeProvider
         return true;
     }
 
-    public function testConnection($baseUrl, $apiKey)
+    public function testConnection($baseUrl, #[\SensitiveParameter] $apiKey)
     {
         $result = $this->client->call($baseUrl, $apiKey, 'auth.info', []);
         if (!$result['ok']) {
@@ -50,7 +50,7 @@ class OutlineProvider implements KnowledgeProvider
         ];
     }
 
-    public function search($baseUrl, $teamApiKey, $query)
+    public function search($baseUrl, #[\SensitiveParameter] $teamApiKey, $query)
     {
         $result = $this->client->call($baseUrl, $teamApiKey, 'documents.search', [
             'query' => (string) $query,
@@ -88,7 +88,7 @@ class OutlineProvider implements KnowledgeProvider
         ];
     }
 
-    public function read($baseUrl, $teamApiKey, $documentId)
+    public function read($baseUrl, #[\SensitiveParameter] $teamApiKey, $documentId)
     {
         $result = $this->client->call($baseUrl, $teamApiKey, 'documents.info', [
             'id' => (string) $documentId,
@@ -106,12 +106,12 @@ class OutlineProvider implements KnowledgeProvider
             'title' => isset($doc['title']) ? (string) $doc['title'] : '',
             'text' => isset($doc['text']) ? (string) $doc['text'] : '',
             'url' => isset($doc['url']) ? (string) $doc['url'] : '',
+            'collection_id' => isset($doc['collectionId']) ? (string) $doc['collectionId'] : null,
         ];
     }
 
-    public function writableTree($baseUrl, $teamApiKey)
+    public function writableTree($baseUrl, #[\SensitiveParameter] $teamApiKey)
     {
-        // Collections the key can see; write checks happen when creating.
         $result = $this->client->call($baseUrl, $teamApiKey, 'collections.list', [
             'limit' => 100,
         ]);
@@ -128,12 +128,39 @@ class OutlineProvider implements KnowledgeProvider
             if (!is_array($row) || empty($row['id'])) {
                 continue;
             }
+            $permission = isset($row['permission']) ? $row['permission'] : null;
+            if (!$this->isWritePermission($permission)) {
+                continue;
+            }
+            $collectionId = (string) $row['id'];
             $nodes[] = [
-                'id' => (string) $row['id'],
+                'id' => $collectionId,
                 'parent_id' => null,
-                'title' => isset($row['name']) ? (string) $row['name'] : (string) $row['id'],
+                'title' => isset($row['name']) ? (string) $row['name'] : $collectionId,
                 'type' => 'collection',
             ];
+
+            $docs = $this->client->call($baseUrl, $teamApiKey, 'documents.list', [
+                'collectionId' => $collectionId,
+                'limit' => 50,
+            ]);
+            if (!$docs['ok'] || !is_array($docs['data'])) {
+                continue;
+            }
+            foreach ($docs['data'] as $doc) {
+                if (!is_array($doc) || empty($doc['id'])) {
+                    continue;
+                }
+                $parent = !empty($doc['parentDocumentId'])
+                    ? (string) $doc['parentDocumentId']
+                    : $collectionId;
+                $nodes[] = [
+                    'id' => (string) $doc['id'],
+                    'parent_id' => $parent,
+                    'title' => isset($doc['title']) ? (string) $doc['title'] : (string) $doc['id'],
+                    'type' => 'document',
+                ];
+            }
         }
 
         return [
@@ -142,7 +169,84 @@ class OutlineProvider implements KnowledgeProvider
         ];
     }
 
-    public function createDraft($baseUrl, $teamApiKey, array $draft)
+    public function hasWritableCollection($baseUrl, #[\SensitiveParameter] $teamApiKey)
+    {
+        $result = $this->client->call($baseUrl, $teamApiKey, 'collections.list', [
+            'limit' => 100,
+        ]);
+        if (!$result['ok'] || !is_array($result['data'])) {
+            return false;
+        }
+        foreach ($result['data'] as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $permission = isset($row['permission']) ? $row['permission'] : null;
+            if ($this->isWritePermission($permission)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public function canWritePlace($baseUrl, #[\SensitiveParameter] $teamApiKey, $placeType, $placeId)
+    {
+        $placeType = (string) $placeType;
+        $placeId = (string) $placeId;
+        if ($placeId === '') {
+            return false;
+        }
+
+        if ($placeType === 'collection') {
+            $result = $this->client->call($baseUrl, $teamApiKey, 'collections.info', [
+                'id' => $placeId,
+            ]);
+            if (!$result['ok'] || !is_array($result['data'])) {
+                return false;
+            }
+            $permission = isset($result['data']['permission']) ? $result['data']['permission'] : null;
+
+            return $this->isWritePermission($permission);
+        }
+
+        if ($placeType === 'document') {
+            $result = $this->client->call($baseUrl, $teamApiKey, 'documents.info', [
+                'id' => $placeId,
+            ]);
+            if (!$result['ok'] || !is_array($result['data'])) {
+                return false;
+            }
+            // Creating a child uses the parent document's collection membership.
+            $collectionId = isset($result['data']['collectionId']) ? (string) $result['data']['collectionId'] : '';
+            if ($collectionId === '') {
+                return false;
+            }
+
+            return $this->canWritePlace($baseUrl, $teamApiKey, 'collection', $collectionId);
+        }
+
+        return false;
+    }
+
+    /**
+     * @param mixed $permission
+     * @return bool
+     */
+    protected function isWritePermission($permission)
+    {
+        if ($permission === null || $permission === '') {
+            return false;
+        }
+        $p = strtolower((string) $permission);
+        if (in_array($p, ['read_write', 'readwrite', 'admin', 'write', 'edit'], true)) {
+            return true;
+        }
+
+        return strpos($p, 'write') !== false;
+    }
+
+    public function createDraft($baseUrl, #[\SensitiveParameter] $teamApiKey, array $draft)
     {
         $body = [
             'title' => (string) $draft['title'],
@@ -172,7 +276,67 @@ class OutlineProvider implements KnowledgeProvider
         ];
     }
 
-    public function customerLink($baseUrl, $teamApiKey, $documentId, array $options)
+    public function renderHtml($markdown)
+    {
+        return OutlineRenderer::toHtml($markdown);
+    }
+
+    public function readerCssClass()
+    {
+        return 'wiki-provider-outline';
+    }
+
+    public function findActiveShare($baseUrl, #[\SensitiveParameter] $teamApiKey, $documentId)
+    {
+        $documentId = (string) $documentId;
+        if ($documentId === '') {
+            return null;
+        }
+
+        // Outline: shares.info accepts documentId; shares.list does not filter by document.
+        $result = $this->client->call($baseUrl, $teamApiKey, 'shares.info', [
+            'documentId' => $documentId,
+        ]);
+        if (!$result['ok']) {
+            $err = (string) ($result['error'] ?: '');
+            if ($result['status'] === 404 || stripos($err, 'not_found') !== false || stripos($err, 'not found') !== false) {
+                return null;
+            }
+
+            return [
+                'error' => $err !== '' ? $err : 'share_info_failed',
+            ];
+        }
+
+        $row = is_array($result['data']) ? $result['data'] : null;
+        if (!$row || empty($row['id']) || empty($row['published'])) {
+            return null;
+        }
+
+        $expiresAt = isset($row['expiresAt']) ? (string) $row['expiresAt'] : '';
+        if ($expiresAt !== '') {
+            $ts = strtotime($expiresAt);
+            if ($ts !== false && $ts <= time()) {
+                return null;
+            }
+        }
+
+        $url = '';
+        if (!empty($row['url'])) {
+            $url = (string) $row['url'];
+        } else {
+            $url = rtrim((string) $baseUrl, '/').'/s/'.(string) $row['id'];
+        }
+
+        return [
+            'id' => (string) $row['id'],
+            'url' => $url,
+            'expires_at' => $expiresAt !== '' ? $expiresAt : null,
+            'allow_indexing' => !empty($row['allowIndexing']),
+        ];
+    }
+
+    public function customerLink($baseUrl, #[\SensitiveParameter] $teamApiKey, $documentId, array $options)
     {
         $days = isset($options['days']) ? (int) $options['days'] : 7;
         if ($days < 1 || $days > 7) {
@@ -181,32 +345,46 @@ class OutlineProvider implements KnowledgeProvider
             ];
         }
 
+        // Outline create only accepts documentId/collectionId + expiresAt; publish via update.
         $expires = gmdate('Y-m-d\TH:i:s\Z', time() + ($days * 86400));
         $result = $this->client->call($baseUrl, $teamApiKey, 'shares.create', [
             'documentId' => (string) $documentId,
-            'published' => true,
-            'allowIndexing' => false,
-            'includeChildDocuments' => false,
             'expiresAt' => $expires,
         ]);
-        if (!$result['ok'] || !is_array($result['data'])) {
+        if (!$result['ok'] || !is_array($result['data']) || empty($result['data']['id'])) {
             return [
                 'error' => $result['error'] ?: 'share_failed',
             ];
         }
 
         $share = $result['data'];
+        $shareId = (string) $share['id'];
+        $update = $this->client->call($baseUrl, $teamApiKey, 'shares.update', [
+            'id' => $shareId,
+            'published' => true,
+            'allowIndexing' => false,
+            'includeChildDocuments' => false,
+            'expiresAt' => $expires,
+        ]);
+        if (!$update['ok'] || !is_array($update['data'])) {
+            return [
+                'error' => $update['error'] ?: 'share_publish_failed',
+            ];
+        }
+
+        $share = $update['data'];
         $url = '';
         if (!empty($share['url'])) {
             $url = (string) $share['url'];
-        } elseif (!empty($share['id'])) {
-            $url = rtrim((string) $baseUrl, '/').'/s/'.(string) $share['id'];
+        } else {
+            $url = rtrim((string) $baseUrl, '/').'/s/'.$shareId;
         }
 
         return [
             'url' => $url,
             'expires_at' => isset($share['expiresAt']) ? (string) $share['expiresAt'] : $expires,
             'created' => true,
+            'allow_indexing' => !empty($share['allowIndexing']),
         ];
     }
 }

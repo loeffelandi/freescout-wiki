@@ -1,0 +1,8 @@
+.git export-ignore
+.agents export-ignore
+.cursor export-ignore
+.github export-ignore
+openspec export-ignore
+docs export-ignore
+tests export-ignore
+.adr-dir export-ignore

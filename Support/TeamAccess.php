@@ -80,6 +80,21 @@ class TeamAccess
         $errors = [];
         $seen = [];
 
+        if (!InstanceSettings::isValidBaseUrl($baseUrl)) {
+            foreach ($this->connectionsForUser($user) as $connection) {
+                $errors[] = [
+                    'team_id' => $connection['team_id'],
+                    'team_name' => $connection['team_name'],
+                    'error' => 'invalid_base_url',
+                ];
+            }
+
+            return [
+                'hits' => [],
+                'errors' => $errors,
+            ];
+        }
+
         foreach ($this->connectionsForUser($user) as $connection) {
             $provider = $this->registry->get($connection['provider']);
             if (!$provider instanceof KnowledgeProvider) {
@@ -114,6 +129,60 @@ class TeamAccess
             'hits' => $hits,
             'errors' => $errors,
         ];
+    }
+
+    /**
+     * Team connections for one provider. A positive team id is tried first.
+     *
+     * @param mixed $user
+     * @param int $teamId
+     * @param string $providerId
+     * @return array<int, array{team_id:int,team_name:string,provider:string,api_key:string}>
+     */
+    public function readConnections($user, $teamId, $providerId)
+    {
+        $preferred = [];
+        $rest = [];
+        foreach ($this->connectionsForUser($user) as $connection) {
+            if ($connection['provider'] !== $providerId) {
+                continue;
+            }
+            if ((int) $teamId > 0 && (int) $connection['team_id'] === (int) $teamId) {
+                $preferred[] = $connection;
+            } else {
+                $rest[] = $connection;
+            }
+        }
+
+        return array_merge($preferred, $rest);
+    }
+
+    /**
+     * Read with the first team key that the provider accepts.
+     *
+     * @param mixed $user
+     * @param string $baseUrl
+     * @param KnowledgeProvider $provider
+     * @param int $teamId
+     * @param string $providerId
+     * @param string $documentId
+     * @return array
+     */
+    public function readFirst($user, $baseUrl, KnowledgeProvider $provider, $teamId, $providerId, $documentId)
+    {
+        if (!InstanceSettings::isValidBaseUrl($baseUrl)) {
+            return ['error' => 'invalid_base_url'];
+        }
+        $last = ['error' => 'no_access'];
+        foreach ($this->readConnections($user, $teamId, $providerId) as $connection) {
+            $result = $provider->read($baseUrl, $connection['api_key'], $documentId);
+            if (!isset($result['error'])) {
+                return $result;
+            }
+            $last = $result;
+        }
+
+        return $last;
     }
 
     /**

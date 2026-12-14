@@ -4,6 +4,7 @@ namespace Modules\Wiki\Support;
 
 use Modules\Wiki\Entities\WikiLink;
 use Modules\Wiki\Entities\WikiSearchCache;
+use Modules\Wiki\Entities\WikiShareSend;
 use Modules\Wiki\Knowledge\ProviderRegistry;
 
 /**
@@ -25,6 +26,8 @@ class TicketPanel
             'hits' => [],
             'errors' => [],
             'links' => [],
+            'drafts' => [],
+            'shares_sent' => [],
             'empty_reason' => 'forbidden',
         ];
         if (!$user || !$conversation) {
@@ -82,6 +85,28 @@ class TicketPanel
             ];
         }
 
+        $drafts = self::draftCapabilities($user, $connections);
+
+        $sharesSent = [];
+        $baseUrl = InstanceSettings::baseUrl();
+        try {
+            foreach (WikiShareSend::sentForConversation((int) $conversation->id) as $send) {
+                $safeUrl = OutlineUrl::sanitizeStoredUrl($baseUrl, (string) $send->url);
+                if ($safeUrl === '' || !OutlineUrl::sameOrigin($baseUrl, $safeUrl)) {
+                    continue;
+                }
+                $sharesSent[] = [
+                    'id' => (int) $send->id,
+                    'provider' => (string) $send->provider,
+                    'document_id' => (string) $send->document_id,
+                    'title' => (string) $send->title,
+                    'url' => $safeUrl,
+                ];
+            }
+        } catch (\Throwable $e) {
+            $sharesSent = [];
+        }
+
         $emptyReason = null;
         if (!$connections) {
             $emptyReason = 'no_team';
@@ -96,9 +121,67 @@ class TicketPanel
             'hits' => $hits,
             'errors' => $errors,
             'links' => $links,
+            'drafts' => $drafts,
+            'shares_sent' => $sharesSent,
             'empty_reason' => $emptyReason,
             'fingerprint' => WikiSearchCache::fingerprintHits($hits),
         ];
+    }
+
+    /**
+     * Per-team draft placement capability for the sidebar (no secrets).
+     *
+     * @param \App\User $user
+     * @param array $connections
+     * @return array<int, array{team_id:int,team_name:string,mode:string,can_create:bool,block_reason:?string}>
+     */
+    public static function draftCapabilities($user, array $connections = null)
+    {
+        $access = new TeamAccess(app(ProviderRegistry::class));
+        if ($connections === null) {
+            $connections = $access->connectionsForUser($user);
+        }
+        $baseUrl = InstanceSettings::baseUrl();
+        $registry = app(ProviderRegistry::class);
+        $out = [];
+        foreach ($connections as $row) {
+            $team = class_exists('\Team') ? \Team::findTeam((int) $row['team_id']) : null;
+            $full = $team ? TeamConnection::get($team) : null;
+            if (!$full) {
+                continue;
+            }
+            $provider = $registry->get($full['provider']);
+            if (!$provider) {
+                continue;
+            }
+            $cacheKey = 'wiki.draftcap.'.(int) $row['team_id'].'.'
+                .(isset($full['settings_rev']) ? (string) $full['settings_rev'] : '').'.'
+                .md5($baseUrl.'|'.$full['draft_mode'].'|'.$full['draft_place_type'].'|'.$full['draft_place_id']);
+            if (class_exists('\Cache')) {
+                $cached = \Cache::get($cacheKey);
+                if (is_array($cached) && array_key_exists('can_create', $cached)) {
+                    $out[] = $cached;
+                    continue;
+                }
+            }
+            $cap = DraftPlacement::capability(array_merge($full, [
+                'team_id' => (int) $row['team_id'],
+                'team_name' => (string) $row['team_name'],
+            ]), $provider, $baseUrl);
+            $public = [
+                'team_id' => $cap['team_id'],
+                'team_name' => $cap['team_name'],
+                'mode' => $cap['mode'],
+                'can_create' => (bool) $cap['can_create'],
+                'block_reason' => $cap['block_reason'],
+            ];
+            if (class_exists('\Cache')) {
+                \Cache::put($cacheKey, $public, 5);
+            }
+            $out[] = $public;
+        }
+
+        return $out;
     }
 
     /**

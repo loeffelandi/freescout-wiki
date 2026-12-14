@@ -42,6 +42,16 @@ class WikiLink extends Model
             ->where('document_id', (string) $data['document_id'])
             ->first();
         if ($existing) {
+            // Prefer a customer share URL when one is provided later.
+            if (!empty($data['url']) && strpos((string) $data['url'], '/s/') !== false
+                && strpos((string) $existing->url, '/s/') === false) {
+                $existing->url = (string) $data['url'];
+                if (isset($data['title']) && (string) $data['title'] !== '') {
+                    $existing->title = (string) $data['title'];
+                }
+                $existing->save();
+            }
+
             return $existing;
         }
 

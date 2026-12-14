@@ -36,7 +36,7 @@ interface KnowledgeProvider
      * @param string $apiKey
      * @return array{ok:bool, message:string}
      */
-    public function testConnection($baseUrl, $apiKey);
+    public function testConnection($baseUrl, #[\SensitiveParameter] $apiKey);
 
     /**
      * Fulltext search with a team service-account key.
@@ -46,7 +46,7 @@ interface KnowledgeProvider
      * @param string $query
      * @return array{hits: array<int, array{id:string,title:string,collection:?string,snippet:string,url:string}>, error:?string}
      */
-    public function search($baseUrl, $teamApiKey, $query);
+    public function search($baseUrl, #[\SensitiveParameter] $teamApiKey, $query);
 
     /**
      * Read a document body with a team key.
@@ -56,7 +56,7 @@ interface KnowledgeProvider
      * @param string $documentId
      * @return array{id:string,title:string,text:string,url:string}|array{error:string}
      */
-    public function read($baseUrl, $teamApiKey, $documentId);
+    public function read($baseUrl, #[\SensitiveParameter] $teamApiKey, $documentId);
 
     /**
      * Collections and documents the team key may edit.
@@ -65,7 +65,27 @@ interface KnowledgeProvider
      * @param string $teamApiKey
      * @return array{nodes: array<int, array{id:string,parent_id:?string,title:string,type:string}>, error:?string}
      */
-    public function writableTree($baseUrl, $teamApiKey);
+    public function writableTree($baseUrl, #[\SensitiveParameter] $teamApiKey);
+
+    /**
+     * Whether the key can edit at least one collection, without listing documents.
+     *
+     * @param string $baseUrl
+     * @param string $teamApiKey
+     * @return bool
+     */
+    public function hasWritableCollection($baseUrl, #[\SensitiveParameter] $teamApiKey);
+
+    /**
+     * Whether the team key may create a child at this place.
+     *
+     * @param string $baseUrl
+     * @param string $teamApiKey
+     * @param string $placeType collection|document
+     * @param string $placeId
+     * @return bool
+     */
+    public function canWritePlace($baseUrl, #[\SensitiveParameter] $teamApiKey, $placeType, $placeId);
 
     /**
      * Create an unpublished draft.
@@ -75,16 +95,42 @@ interface KnowledgeProvider
      * @param array{title:string,text:string,collection_id:?string,parent_document_id:?string} $draft
      * @return array{id:string,title:string,url:string}|array{error:string}
      */
-    public function createDraft($baseUrl, $teamApiKey, array $draft);
+    public function createDraft($baseUrl, #[\SensitiveParameter] $teamApiKey, array $draft);
+
+    /**
+     * Active published share for a document, if any (not expired).
+     *
+     * @param string $baseUrl
+     * @param string $teamApiKey
+     * @param string $documentId
+     * @return array{url:string,expires_at:?string,allow_indexing:bool,id:string}|null|array{error:string}
+     */
+    public function findActiveShare($baseUrl, #[\SensitiveParameter] $teamApiKey, $documentId);
 
     /**
      * Optional customer share. Providers that cannot share return an error.
+     * Creating MUST NOT alter an already-active share; callers should use findActiveShare first.
      *
      * @param string $baseUrl
      * @param string $teamApiKey
      * @param string $documentId
      * @param array{days:int} $options
-     * @return array{url:string,expires_at:?string,created:bool}|array{error:string}
+     * @return array{url:string,expires_at:?string,created:bool,allow_indexing:bool}|array{error:string}
      */
-    public function customerLink($baseUrl, $teamApiKey, $documentId, array $options);
+    public function customerLink($baseUrl, #[\SensitiveParameter] $teamApiKey, $documentId, array $options);
+
+    /**
+     * Render a document body to safe HTML for the ticket reader.
+     *
+     * @param string $markdown
+     * @return string
+     */
+    public function renderHtml($markdown);
+
+    /**
+     * CSS class applied to the reader body (e.g. wiki-provider-outline).
+     *
+     * @return string
+     */
+    public function readerCssClass();
 }

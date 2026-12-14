@@ -75,6 +75,70 @@ $user->meta['wiki'] = [
 $legacy = TeamConnection::get($user);
 expect('legacy meta loads without group', $legacy['api_key'] === 'legacy-key' && $legacy['provider'] === 'outline');
 
+$user2 = new MetaUser();
+$fixedOk = TeamConnection::save($user2, [
+    'provider' => 'outline',
+    'api_key' => 'k',
+    'draft_mode' => 'fixed',
+    'draft_place_type' => 'collection',
+    'draft_place_id' => 'col-1',
+]);
+expect('fixed with place saved', $fixedOk === true);
+$fixed = TeamConnection::get($user2);
+expect('fixed mode stored', $fixed['draft_mode'] === 'fixed' && $fixed['draft_place_id'] === 'col-1');
+
+$fixedNoPlace = TeamConnection::save($user2, [
+    'provider' => 'outline',
+    'api_key' => '',
+    'draft_mode' => 'fixed',
+    'draft_place_type' => 'collection',
+    'draft_place_id' => '',
+]);
+expect('fixed without place rejected', $fixedNoPlace === 'fixed_requires_place');
+expect('previous fixed kept after reject', TeamConnection::get($user2)['draft_place_id'] === 'col-1');
+
+$freeOk = TeamConnection::save($user2, [
+    'provider' => 'outline',
+    'api_key' => '',
+    'draft_mode' => 'free',
+    'draft_place_type' => 'collection',
+    'draft_place_id' => 'ignored',
+]);
+expect('free mode saved', $freeOk === true);
+$free = TeamConnection::get($user2);
+expect('free clears place', $free['draft_mode'] === 'free' && $free['draft_place_id'] === '');
+
+$badMode = TeamConnection::save($user2, [
+    'provider' => 'outline',
+    'api_key' => '',
+    'draft_mode' => 'maybe',
+]);
+expect('invalid mode rejected', $badMode === 'invalid_mode');
+
+$view = TeamConnection::publicView(TeamConnection::get($user2));
+expect('public view has mode without key', $view['draft_mode'] === 'free' && !isset($view['api_key']));
+
+$urlKey = TeamConnection::save($user2, [
+    'provider' => 'outline',
+    'api_key' => 'https://knowledge.example.com',
+]);
+expect('url key rejected', $urlKey === 'key_looks_like_url');
+expect('url key did not replace', TeamConnection::get($user2)['api_key'] === 'k');
+
+$plain = new MetaUser();
+$plain->meta['wiki'] = [
+    'provider' => 'outline',
+    'api_key' => 'ol_api_plaintext',
+];
+expect('plaintext key rejected', TeamConnection::get($plain) === null);
+
+$corrupt = new MetaUser();
+$corrupt->meta['wiki'] = [
+    'provider' => 'outline',
+    'api_key' => 'not-a-cipher',
+];
+expect('corrupt cipher rejected', TeamConnection::get($corrupt) === null);
+
 if ($failed) {
     fwrite(STDERR, "$failed failed\n");
     exit(1);

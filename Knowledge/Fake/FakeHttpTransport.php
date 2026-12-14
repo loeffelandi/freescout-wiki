@@ -18,7 +18,7 @@ class FakeHttpTransport implements HttpTransport
     /**
      * {@inheritdoc}
      */
-    public function postJson($url, $apiKey, array $body)
+    public function postJson($url, #[\SensitiveParameter] $apiKey, array $body)
     {
         $this->calls[] = [
             'url' => $url,

@@ -13,5 +13,5 @@ interface HttpTransport
      * @param array $body
      * @return array{status:int, body:array|null, raw:string, error:?string}
      */
-    public function postJson($url, $apiKey, array $body);
+    public function postJson($url, #[\SensitiveParameter] $apiKey, array $body);
 }

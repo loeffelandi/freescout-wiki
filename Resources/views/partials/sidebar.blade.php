@@ -15,12 +15,45 @@
      data-link-url="{{ route('wiki.ticket.link') }}"
      data-unlink-url="{{ route('wiki.ticket.unlink') }}"
      data-note-url="{{ route('wiki.ticket.note') }}"
+     data-draft-url="{{ route('wiki.ticket.draft') }}"
+     data-draft-tree-url="{{ route('wiki.ticket.draft_tree') }}"
+     data-share-url="{{ route('wiki.ticket.share') }}"
+     data-drafts='@json($panel['drafts'] ?? [])'
+     data-shares-sent='@json($panel['shares_sent'] ?? [])'
+     data-share-label="{{ __('Share with customer') }}"
+     data-share-short-label="{{ __('Customer') }}"
+     data-share-warning="{{ __('This article will be readable on the internet without login for the chosen number of days.') }}"
+     data-share-days-label="{{ __('Days') }}"
+     data-share-confirm-label="{{ __('Create share') }}"
+     data-share-cancel-label="{{ __('Cancel') }}"
+     data-share-days-error="{{ __('Share duration must be 1 to 7 days.') }}"
+     data-share-no-create-label="{{ __('Cannot create a new share with this key.') }}"
+     data-editor-reply-label="{{ __('Share wiki with customer') }}"
+     data-shares-sent-label="{{ __('Sent to customer') }}"
      data-empty-label="{{ __('No wiki hits yet.') }}"
+     data-draft-label="{{ __('Create draft') }}"
+     data-draft-confirm-label="{{ __('Create draft here') }}"
+     data-draft-team-label="{{ __('Choose team') }}"
+     data-draft-place-label="{{ __('Choose place') }}"
+     data-draft-no-write-label="{{ __('No write access for drafts.') }}"
+     data-draft-no-place-label="{{ __('Draft place is missing.') }}"
+     data-draft-no-mode-label="{{ __('Draft mode is not configured for this team.') }}"
+     data-draft-place-required-label="{{ __('Choose a place for the draft.') }}"
      data-link-label="{{ __('Link') }}"
      data-note-label="{{ __('Internal note') }}"
+     data-note-short-label="{{ __('Note') }}"
      data-linked-label="{{ __('Linked') }}"
+     data-unlink-label="{{ __('Unlink') }}"
      data-more-label="{{ __('Load more') }}"
-     data-select-label="{{ __('Select a result to read.') }}">
+     data-select-label="{{ __('Select a result to read.') }}"
+     data-editor-label="{{ __('Link wiki page') }}"
+     data-editor-insert-hint="{{ __('Open an article, then insert it into the editor.') }}"
+     data-insert-label="{{ __('Insert') }}"
+     data-outline-label="{{ __('Open in Outline') }}"
+     data-open-in-template="{{ __('Open in :provider') }}"
+     data-provider-labels='@json(app(\Modules\Wiki\Knowledge\ProviderRegistry::class)->choices())'
+     data-base-url="{{ \Modules\Wiki\Support\InstanceSettings::baseUrl() }}"
+     data-mermaid-url="{{ \Module::getPublicPath('wiki') }}/js/mermaid.min.js">
     <div class="panel-heading">
         <strong>{{ __('Wiki') }}</strong>
         <button type="button"
@@ -53,6 +86,47 @@
             @endif
         </div>
 
+        <div id="wiki-shares-sent" class="wiki-shares-sent margin-bottom">
+            @if (!empty($panel['shares_sent']))
+                <p class="text-help text-uppercase small">{{ __('Sent to customer') }}</p>
+                <ul class="list-unstyled wiki-share-sent-list">
+                    @foreach ($panel['shares_sent'] as $sent)
+                        <li>
+                            <a href="{{ $sent['url'] }}" target="_blank" rel="noopener noreferrer">{{ $sent['title'] ?: $sent['url'] }}</a>
+                        </li>
+                    @endforeach
+                </ul>
+            @endif
+        </div>
+
+        <div id="wiki-drafts" class="wiki-drafts margin-bottom">
+            @php
+                $drafts = $panel['drafts'] ?? [];
+                $draftCreatable = array_values(array_filter($drafts, function ($d) {
+                    return !empty($d['can_create']);
+                }));
+                $draftBlocked = array_values(array_filter($drafts, function ($d) {
+                    return empty($d['can_create']) && !empty($d['mode']);
+                }));
+            @endphp
+            @if (count($draftCreatable))
+                <button type="button" class="btn btn-default btn-sm wiki-draft-open" id="wiki-draft-open">
+                    <i class="glyphicon glyphicon-file" aria-hidden="true"></i>
+                    {{ __('Create draft') }}
+                </button>
+            @elseif (count($draftBlocked))
+                @php
+                    $reason = $draftBlocked[0]['block_reason'] ?? '';
+                    $reasonLabel = $reason === 'no_place'
+                        ? __('Draft place is missing.')
+                        : ($reason === 'no_mode'
+                            ? __('Draft mode is not configured for this team.')
+                            : __('No write access for drafts.'));
+                @endphp
+                <p class="text-help small wiki-draft-blocked">{{ $reasonLabel }}</p>
+            @endif
+        </div>
+
         <div id="wiki-status" class="text-help small margin-bottom">
             @if (!empty($panel['empty_reason']) && $panel['empty_reason'] === 'no_team')
                 {{ __('No wiki team connection for you.') }}
@@ -70,7 +144,7 @@
                     data-title="{{ $hit['title'] ?? '' }}"
                     data-collection="{{ $hit['collection'] ?? '' }}"
                     data-url="{{ $hit['url'] ?? '' }}">
-                    <a href="#" class="wiki-read">{{ $hit['title'] ?? $hit['id'] }}</a>
+                    <div class="wiki-hit-title">{{ $hit['title'] ?? $hit['id'] }}</div>
                     @php
                         $collection = $hit['collection'] ?? '';
                         $collectionLooksUuid = is_string($collection) && preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i', $collection);
@@ -81,9 +155,48 @@
                     @if (!empty($hit['snippet']))
                         <div class="small">{{ str_limit(strip_tags($hit['snippet']), 140) }}</div>
                     @endif
+                    @php
+                        $outlineHref = \Modules\Wiki\Support\OutlineUrl::absolute(
+                            \Modules\Wiki\Support\InstanceSettings::baseUrl(),
+                            $hit['url'] ?? '',
+                            $hit['id'] ?? ''
+                        );
+                    @endphp
                     <div class="wiki-hit-actions">
-                        <button type="button" class="btn btn-default btn-xs wiki-link">{{ __('Link') }}</button>
-                        <button type="button" class="btn btn-default btn-xs wiki-note">{{ __('Internal note') }}</button>
+                        <button type="button"
+                                class="btn btn-default btn-xs wiki-icon-btn wiki-tip wiki-link"
+                                data-tip="{{ __('Link') }}"
+                                aria-label="{{ __('Link') }}">
+                            <i class="glyphicon glyphicon-link" aria-hidden="true"></i>
+                        </button>
+                        <button type="button"
+                                class="btn btn-default btn-xs wiki-icon-btn wiki-tip wiki-note"
+                                data-tip="{{ __('Internal note') }}"
+                                aria-label="{{ __('Internal note') }}">
+                            <i class="glyphicon glyphicon-comment" aria-hidden="true"></i>
+                        </button>
+                        <button type="button"
+                                class="btn btn-default btn-xs wiki-icon-btn wiki-tip wiki-share"
+                                data-tip="{{ __('Share with customer') }}"
+                                aria-label="{{ __('Share with customer') }}">
+                            <i class="glyphicon glyphicon-share-alt" aria-hidden="true"></i>
+                        </button>
+                        @php
+                            $hitProvider = (string) ($hit['provider'] ?? 'outline');
+                            $providerChoices = app(\Modules\Wiki\Knowledge\ProviderRegistry::class)->choices();
+                            $providerName = $providerChoices[$hitProvider] ?? ucfirst($hitProvider);
+                            $openInLabel = __('Open in :provider', ['provider' => $providerName]);
+                        @endphp
+                        @if ($outlineHref !== '')
+                            <a class="btn btn-default btn-xs wiki-icon-btn wiki-open-hit wiki-tip"
+                               href="{{ $outlineHref }}"
+                               target="_blank"
+                               rel="noopener noreferrer"
+                               data-tip="{{ $openInLabel }}"
+                               aria-label="{{ $openInLabel }}">
+                                <i class="glyphicon glyphicon-new-window" aria-hidden="true"></i>
+                            </a>
+                        @endif
                     </div>
                 </li>
             @endforeach
@@ -92,17 +205,9 @@
         <button type="button"
                 class="btn btn-link btn-sm wiki-load-more {{ count($wikiHits) > $wikiPageSize ? '' : 'hide' }}"
                 id="wiki-load-more">
+            <i class="glyphicon glyphicon-chevron-down" aria-hidden="true"></i>
             {{ __('Load more') }}
         </button>
-
-        <div id="wiki-reader" class="wiki-reader hide">
-            <div class="wiki-reader-head">
-                <strong id="wiki-reader-title"></strong>
-                <button type="button" class="btn btn-link btn-xs" id="wiki-reader-close">&times;</button>
-            </div>
-            <div id="wiki-reader-body" class="wiki-reader-body small"></div>
-            <div id="wiki-reader-error" class="text-danger small hide"></div>
-        </div>
     </div>
 </div>
 </div>

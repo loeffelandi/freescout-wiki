@@ -73,6 +73,13 @@ class WikiTeamController extends Controller
 
         /** @var ProviderRegistry $registry */
         $registry = app(ProviderRegistry::class);
+        $baseUrl = InstanceSettings::baseUrl();
+        if ($baseUrl !== '' && !InstanceSettings::isValidBaseUrl($baseUrl)) {
+            return redirect()
+                ->route('wiki.teams.edit', ['id' => $id])
+                ->with('flash_error', __('Base URL must be an https URL with a host.'));
+        }
+
         $provider = (string) $request->input('provider', '');
         if (!$registry->get($provider)) {
             return redirect()
@@ -83,12 +90,25 @@ class WikiTeamController extends Controller
         $result = TeamConnection::save($team, [
             'provider' => $provider,
             'api_key' => (string) $request->input('api_key', ''),
+            'draft_mode' => (string) $request->input('draft_mode', ''),
+            'draft_place_type' => (string) $request->input('draft_place_type', ''),
+            'draft_place_id' => (string) $request->input('draft_place_id', ''),
         ]);
 
         if ($result !== true) {
+            $messages = [
+                'incomplete' => __('Provider and API key are required.'),
+                'fixed_requires_place' => __('Fixed draft mode needs a place id.'),
+                'invalid_mode' => __('Draft mode must be fixed or free.'),
+                'invalid_place' => __('Place type must be collection or document.'),
+                'key_looks_like_url' => __('The API key looks like a URL. Paste the Outline key, not the base URL.'),
+                'invalid_base_url' => __('Base URL must be an https URL with a host.'),
+            ];
+            $msg = isset($messages[$result]) ? $messages[$result] : __('Could not save.');
+
             return redirect()
                 ->route('wiki.teams.edit', ['id' => $id])
-                ->with('flash_error', __('Provider and API key are required.'));
+                ->with('flash_error', $msg);
         }
 
         return redirect()

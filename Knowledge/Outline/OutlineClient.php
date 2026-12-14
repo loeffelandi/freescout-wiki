@@ -24,9 +24,19 @@ class OutlineClient
      * @param array $body
      * @return array{ok:bool, data:mixed, status:int, error:?string}
      */
-    public function call($baseUrl, $apiKey, $method, array $body = [])
+    public function call($baseUrl, #[\SensitiveParameter] $apiKey, $method, array $body = [])
     {
-        $url = rtrim((string) $baseUrl, '/').'/api/'.$method;
+        $baseUrl = trim((string) $baseUrl);
+        if (!preg_match('#^https://#i', $baseUrl)) {
+            return [
+                'ok' => false,
+                'data' => null,
+                'status' => 0,
+                'error' => 'https_required',
+            ];
+        }
+
+        $url = rtrim($baseUrl, '/').'/api/'.$method;
         $response = $this->http->postJson($url, $apiKey, $body);
 
         if ($response['error']) {

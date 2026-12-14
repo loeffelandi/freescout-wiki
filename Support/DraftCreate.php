@@ -1,0 +1,177 @@
+<?php
+
+namespace Modules\Wiki\Support;
+
+use Modules\Wiki\Entities\WikiLink;
+use Modules\Wiki\Knowledge\ProviderRegistry;
+
+/**
+ * Creates an unpublished wiki draft from a ticket and links it.
+ */
+class DraftCreate
+{
+    /**
+     * @param \App\User $user
+     * @param \App\Conversation $conversation
+     * @param int $teamId
+     * @param string|null $placeType for free mode
+     * @param string|null $placeId for free mode
+     * @return array{ok:bool, link?:array, error?:string, msg?:string}
+     */
+    public static function run($user, $conversation, $teamId, $placeType = null, $placeId = null)
+    {
+        $baseUrl = InstanceSettings::baseUrl();
+        if ($baseUrl === '') {
+            return ['ok' => false, 'error' => 'no_connection', 'msg' => 'no_connection'];
+        }
+
+        $access = new TeamAccess(app(ProviderRegistry::class));
+        $connection = null;
+        foreach ($access->connectionsForUser($user) as $row) {
+            if ((int) $row['team_id'] !== (int) $teamId) {
+                continue;
+            }
+            $team = class_exists('\Team') ? \Team::findTeam((int) $teamId) : null;
+            $full = $team ? TeamConnection::get($team) : null;
+            if (!$full) {
+                continue;
+            }
+            $connection = array_merge($full, [
+                'team_id' => (int) $row['team_id'],
+                'team_name' => (string) $row['team_name'],
+            ]);
+            break;
+        }
+        if (!$connection) {
+            return ['ok' => false, 'error' => 'no_access', 'msg' => 'no_access'];
+        }
+
+        /** @var ProviderRegistry $registry */
+        $registry = app(ProviderRegistry::class);
+        $provider = $registry->get($connection['provider']);
+        if (!$provider) {
+            return ['ok' => false, 'error' => 'unknown_provider', 'msg' => 'unknown_provider'];
+        }
+
+        $cap = DraftPlacement::capability($connection, $provider, $baseUrl);
+        if (!$cap['can_create']) {
+            return [
+                'ok' => false,
+                'error' => $cap['block_reason'] ?: 'blocked',
+                'msg' => $cap['block_reason'] ?: 'blocked',
+            ];
+        }
+
+        $mode = $connection['draft_mode'];
+        $collectionId = null;
+        $parentDocumentId = null;
+
+        if ($mode === DraftPlacement::MODE_FIXED) {
+            $resolved = self::resolvePlace(
+                $provider,
+                $baseUrl,
+                $connection['api_key'],
+                $connection['draft_place_type'],
+                $connection['draft_place_id']
+            );
+        } else {
+            $type = trim((string) $placeType);
+            $id = trim((string) $placeId);
+            if ($id === '' || ($type !== DraftPlacement::PLACE_COLLECTION && $type !== DraftPlacement::PLACE_DOCUMENT)) {
+                return ['ok' => false, 'error' => 'place_required', 'msg' => 'place_required'];
+            }
+            if (!$provider->canWritePlace($baseUrl, $connection['api_key'], $type, $id)) {
+                return ['ok' => false, 'error' => 'no_write', 'msg' => 'no_write'];
+            }
+            $resolved = self::resolvePlace($provider, $baseUrl, $connection['api_key'], $type, $id);
+        }
+
+        if (!$resolved) {
+            return ['ok' => false, 'error' => 'no_write', 'msg' => 'no_write'];
+        }
+        $collectionId = $resolved['collection_id'];
+        $parentDocumentId = $resolved['parent_document_id'];
+
+        $thread = TicketPanel::latestCustomerThread($conversation);
+        $mailBody = $thread ? (string) $thread->body : '';
+        $title = DraftPlacement::draftTitle((string) $conversation->subject);
+        $ticketUrl = method_exists($conversation, 'url') ? (string) $conversation->url() : '';
+        $customerEmail = (string) $conversation->customer_email;
+        $text = DraftPlacement::draftText($ticketUrl, $customerEmail, $mailBody);
+
+        $result = $provider->createDraft($baseUrl, $connection['api_key'], [
+            'title' => $title,
+            'text' => $text,
+            'collection_id' => $collectionId,
+            'parent_document_id' => $parentDocumentId,
+        ]);
+        if (isset($result['error'])) {
+            return [
+                'ok' => false,
+                'error' => (string) $result['error'],
+                'msg' => (string) $result['error'],
+            ];
+        }
+
+        $url = OutlineUrl::absolute(
+            $baseUrl,
+            isset($result['url']) ? (string) $result['url'] : '',
+            isset($result['id']) ? (string) $result['id'] : ''
+        );
+
+        $link = WikiLink::linkOnce((int) $conversation->id, [
+            'provider' => $connection['provider'],
+            'document_id' => (string) $result['id'],
+            'url' => $url,
+            'title' => isset($result['title']) ? (string) $result['title'] : $title,
+            'collection' => $collectionId,
+        ]);
+
+        return [
+            'ok' => true,
+            'link' => [
+                'id' => (int) $link->id,
+                'provider' => (string) $link->provider,
+                'document_id' => (string) $link->document_id,
+                'title' => (string) $link->title,
+                'collection' => $link->collection,
+                'url' => (string) $link->url,
+            ],
+        ];
+    }
+
+    /**
+     * @param object $provider
+     * @param string $baseUrl
+     * @param string $apiKey
+     * @param string $type
+     * @param string $id
+     * @return array{collection_id:string,parent_document_id:?string}|null
+     */
+    protected static function resolvePlace($provider, $baseUrl, #[\SensitiveParameter] $apiKey, $type, $id)
+    {
+        if ($type === DraftPlacement::PLACE_COLLECTION) {
+            return [
+                'collection_id' => (string) $id,
+                'parent_document_id' => null,
+            ];
+        }
+        if ($type !== DraftPlacement::PLACE_DOCUMENT) {
+            return null;
+        }
+
+        $info = $provider->read($baseUrl, $apiKey, $id);
+        if (isset($info['error'])) {
+            return null;
+        }
+        $collectionId = isset($info['collection_id']) ? (string) $info['collection_id'] : '';
+        if ($collectionId === '') {
+            return null;
+        }
+
+        return [
+            'collection_id' => $collectionId,
+            'parent_document_id' => (string) $id,
+        ];
+    }
+}

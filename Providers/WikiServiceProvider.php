@@ -6,6 +6,7 @@ use Illuminate\Support\ServiceProvider;
 use Modules\Wiki\Knowledge\Outline\OutlineProvider;
 use Modules\Wiki\Knowledge\ProviderRegistry;
 use Modules\Wiki\Support\InstanceSettings;
+use Modules\Wiki\Support\WikiRetention;
 
 class WikiServiceProvider extends ServiceProvider
 {
@@ -78,6 +79,32 @@ class WikiServiceProvider extends ServiceProvider
             }
         }, 20, 3);
 
+        \Eventy::addAction('conversation.deleted', function ($conversation) {
+            if ($conversation && !empty($conversation->id)) {
+                WikiRetention::forgetConversationIds([(int) $conversation->id]);
+            }
+        }, 20, 1);
+
+        \Eventy::addAction('conversations.before_delete_forever', function ($ids) {
+            WikiRetention::forgetConversationIds($ids);
+        }, 20, 1);
+
+        \Eventy::addAction('conversation.user_replied', function ($conversation, $thread) {
+            try {
+                \Modules\Wiki\Support\ShareSentMarker::fromReply($conversation, $thread);
+            } catch (\Throwable $e) {
+                \Helper::logException($e);
+            }
+        }, 20, 2);
+
+        \Eventy::addAction('conversation.created_by_user', function ($conversation, $thread) {
+            try {
+                \Modules\Wiki\Support\ShareSentMarker::fromReply($conversation, $thread);
+            } catch (\Throwable $e) {
+                \Helper::logException($e);
+            }
+        }, 20, 2);
+
         \Eventy::addFilter('settings.sections', function ($sections) {
             $sections['wiki'] = [
                 'title' => __('Wiki'),
@@ -105,6 +132,13 @@ class WikiServiceProvider extends ServiceProvider
             return [
                 'settings' => [
                     'wiki.base_url' => [],
+                ],
+                'validator_rules' => [
+                    'settings.wiki.base_url' => ['required', function ($attribute, $value, $fail) {
+                        if (!InstanceSettings::isValidBaseUrl($value)) {
+                            $fail(__('Base URL must be an https URL with a host.'));
+                        }
+                    }],
                 ],
             ];
         }, 20, 2);

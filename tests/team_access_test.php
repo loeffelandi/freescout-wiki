@@ -44,7 +44,7 @@ class KeyedFake extends FakeProvider
         return $this->idValue;
     }
 
-    public function search($baseUrl, $teamApiKey, $query)
+    public function search($baseUrl, #[\SensitiveParameter] $teamApiKey, $query)
     {
         if ($this->fail) {
             return ['hits' => [], 'error' => 'unreachable'];
@@ -157,6 +157,27 @@ $view = \Modules\Wiki\Support\TeamConnection::publicView([
     'api_key' => 'super-secret',
 ]);
 expect('public view has no api_key', !array_key_exists('api_key', $view) && $view['has_key'] === true);
+
+$multi = new TeamAccess(
+    $registry,
+    function () use ($teams) {
+        return [$teams[0], $teams[1]];
+    },
+    function ($team) {
+        if ((int) $team->id === 1) {
+            return ['provider' => 'outline', 'api_key' => 'key-a'];
+        }
+        if ((int) $team->id === 2) {
+            return ['provider' => 'outline', 'api_key' => 'key-b'];
+        }
+
+        return null;
+    }
+);
+$reader = new FakeProvider();
+$reader->denyReadKeys = ['key-a'];
+$doc = $multi->readFirst(new StubUser(1), 'https://example.com', $reader, 0, 'outline', 'doc-9');
+expect('second team read succeeds', !isset($doc['error']) && $doc['id'] === 'doc-9');
 
 if ($failed) {
     fwrite(STDERR, "$failed failed\n");
