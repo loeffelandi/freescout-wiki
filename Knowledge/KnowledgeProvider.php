@@ -30,13 +30,13 @@ interface KnowledgeProvider
     public function supportsCustomerLink();
 
     /**
-     * List groups for the admin picker. Uses the instance admin key.
+     * Probe URL + service-account key (e.g. Outline auth.info).
      *
      * @param string $baseUrl
-     * @param string $adminApiKey
-     * @return array<int, array{id:string,name:string}>
+     * @param string $apiKey
+     * @return array{ok:bool, message:string}
      */
-    public function listGroups($baseUrl, $adminApiKey);
+    public function testConnection($baseUrl, $apiKey);
 
     /**
      * Fulltext search with a team service-account key.

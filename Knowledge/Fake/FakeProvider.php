@@ -9,9 +9,6 @@ use Modules\Wiki\Knowledge\KnowledgeProvider;
  */
 class FakeProvider implements KnowledgeProvider
 {
-    /** @var array<int, array{id:string,name:string}> */
-    public $groups = [];
-
     /** @var array<int, array{id:string,title:string,collection:?string,snippet:string,url:string}> */
     public $hits = [];
 
@@ -20,6 +17,9 @@ class FakeProvider implements KnowledgeProvider
 
     /** @var string|null */
     public $lastTeamKey;
+
+    /** @var bool */
+    public $connectionOk = true;
 
     public function id()
     {
@@ -36,9 +36,19 @@ class FakeProvider implements KnowledgeProvider
         return false;
     }
 
-    public function listGroups($baseUrl, $adminApiKey)
+    public function testConnection($baseUrl, $apiKey)
     {
-        return $this->groups;
+        if (!$this->connectionOk) {
+            return [
+                'ok' => false,
+                'message' => 'auth_failed',
+            ];
+        }
+
+        return [
+            'ok' => true,
+            'message' => 'ok',
+        ];
     }
 
     public function search($baseUrl, $teamApiKey, $query)

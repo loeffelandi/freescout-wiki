@@ -37,7 +37,7 @@ class TeamAccess
      * Connections the agent may use, one per membership with a complete save.
      *
      * @param mixed $user
-     * @return array<int, array{team_id:int,team_name:string,provider:string,group_id:string,api_key:string}>
+     * @return array<int, array{team_id:int,team_name:string,provider:string,api_key:string}>
      */
     public function connectionsForUser($user)
     {
@@ -59,7 +59,6 @@ class TeamAccess
                 'team_id' => (int) $team->id,
                 'team_name' => isset($team->first_name) ? (string) $team->first_name : (string) $team->id,
                 'provider' => $connection['provider'],
-                'group_id' => $connection['group_id'],
                 'api_key' => $connection['api_key'],
             ];
         }

@@ -93,7 +93,6 @@ class WikiServiceProvider extends ServiceProvider
                 return $settings;
             }
             $settings['wiki.base_url'] = InstanceSettings::baseUrl();
-            $settings['wiki.admin_api_key'] = '';
 
             return $settings;
         }, 20, 2);
@@ -106,28 +105,9 @@ class WikiServiceProvider extends ServiceProvider
             return [
                 'settings' => [
                     'wiki.base_url' => [],
-                    'wiki.admin_api_key' => [
-                        'encrypt' => true,
-                        'safe_password' => true,
-                    ],
                 ],
             ];
         }, 20, 2);
-
-        \Eventy::addFilter('settings.before_save', function ($request, $section, $settings) {
-            if ($section !== 'wiki') {
-                return $request;
-            }
-            // Keep the previous admin key: FreeScout skips values that are only asterisks.
-            $key = (string) $request->input('settings.wiki.admin_api_key', '');
-            if ($key === '' && InstanceSettings::hasAdminKey()) {
-                $merged = (array) $request->input('settings', []);
-                $merged['wiki.admin_api_key'] = '********';
-                $request->merge(['settings' => $merged]);
-            }
-
-            return $request;
-        }, 20, 3);
 
         \Eventy::addFilter('settings.view', function ($view, $section) {
             if ($section !== 'wiki') {

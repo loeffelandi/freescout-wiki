@@ -25,8 +25,6 @@ class MetaUser
     }
 }
 
-// Plain-text roundtrip without Laravel encrypt in unit tests:
-// TeamConnection encrypts via encrypt(); without Laravel we stub helpers.
 if (!function_exists('encrypt')) {
     function encrypt($value)
     {
@@ -46,15 +44,12 @@ if (!function_exists('decrypt')) {
 $user = new MetaUser();
 $incomplete = TeamConnection::save($user, [
     'provider' => 'outline',
-    'group_id' => '',
-    'api_key' => 'k',
+    'api_key' => '',
 ]);
 expect('incomplete rejected', $incomplete === 'incomplete' && !$user->saved);
 
 $ok = TeamConnection::save($user, [
     'provider' => 'outline',
-    'group_id' => 'g1',
-    'group_name' => 'HR',
     'api_key' => 'secret-key',
 ]);
 expect('complete saved', $ok === true && $user->saved);
@@ -66,11 +61,19 @@ expect('provider kept', $loaded['provider'] === 'outline');
 
 $keep = TeamConnection::save($user, [
     'provider' => 'outline',
-    'group_id' => 'g1',
-    'group_name' => 'HR',
     'api_key' => '',
 ]);
 expect('blank key keeps previous', $keep === true && TeamConnection::get($user)['api_key'] === 'secret-key');
+
+// Legacy meta with group fields still loads if provider+key present.
+$user->meta['wiki'] = [
+    'provider' => 'outline',
+    'group_id' => 'g1',
+    'group_name' => 'HR',
+    'api_key' => 'enc:legacy-key',
+];
+$legacy = TeamConnection::get($user);
+expect('legacy meta loads without group', $legacy['api_key'] === 'legacy-key' && $legacy['provider'] === 'outline');
 
 if ($failed) {
     fwrite(STDERR, "$failed failed\n");

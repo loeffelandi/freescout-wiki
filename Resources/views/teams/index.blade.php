@@ -27,7 +27,6 @@
                         <tr>
                             <th>{{ __('Team') }}</th>
                             <th>{{ __('Provider') }}</th>
-                            <th>{{ __('Group') }}</th>
                             <th>{{ __('Key') }}</th>
                             <th></th>
                         </tr>
@@ -37,7 +36,6 @@
                             <tr>
                                 <td>{{ $row['name'] }}</td>
                                 <td>{{ $row['connection']['provider'] ?? '—' }}</td>
-                                <td>{{ $row['connection']['group_name'] ?? ($row['connection']['group_id'] ?? '—') }}</td>
                                 <td>{{ !empty($row['connection']['has_key']) ? __('Set') : __('Missing') }}</td>
                                 <td class="text-right">
                                     <a class="btn btn-default btn-sm" href="{{ route('wiki.teams.edit', ['id' => $row['id']]) }}">{{ __('Edit') }}</a>

@@ -3,12 +3,11 @@
 namespace Modules\Wiki\Support;
 
 /**
- * Instance-wide wiki settings: base URL and admin key for groups.list only.
+ * Instance-wide wiki settings: knowledge-base base URL.
  */
 class InstanceSettings
 {
     const OPTION_BASE_URL = 'wiki.base_url';
-    const OPTION_ADMIN_KEY = 'wiki.admin_api_key';
 
     /**
      * @return string
@@ -19,41 +18,24 @@ class InstanceSettings
     }
 
     /**
-     * @return string
+     * True when the value looks like a URL instead of an API key.
+     *
+     * @param string $value
+     * @return bool
      */
-    public static function adminApiKey()
+    public static function looksLikeUrl($value)
     {
-        $raw = \Option::get(self::OPTION_ADMIN_KEY, '');
-        if ($raw === null || $raw === '') {
-            return '';
-        }
-        try {
-            return (string) decrypt($raw);
-        } catch (\Throwable $e) {
-            // Stored unencrypted in older saves or empty placeholders.
-            return (string) $raw;
-        }
+        $value = trim((string) $value);
+
+        return $value !== '' && (preg_match('#^https?://#i', $value) || strpos($value, '://') !== false);
     }
 
     /**
      * @param string $baseUrl
-     * @param string $adminApiKey empty keeps the previous key
      * @return void
      */
-    public static function save($baseUrl, $adminApiKey)
+    public static function save($baseUrl)
     {
         \Option::set(self::OPTION_BASE_URL, trim((string) $baseUrl));
-        $key = (string) $adminApiKey;
-        if ($key !== '') {
-            \Option::set(self::OPTION_ADMIN_KEY, encrypt($key));
-        }
-    }
-
-    /**
-     * @return bool
-     */
-    public static function hasAdminKey()
-    {
-        return self::adminApiKey() !== '';
     }
 }

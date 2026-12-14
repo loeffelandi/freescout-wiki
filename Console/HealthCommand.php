@@ -19,7 +19,6 @@ class HealthCommand extends Command
         $providers = $registry->choices();
         $this->info('providers: '.implode(', ', array_keys($providers)));
         $this->info('base_url: '.(InstanceSettings::baseUrl() !== '' ? 'set' : 'empty'));
-        $this->info('admin_key: '.(InstanceSettings::hasAdminKey() ? 'set' : 'empty'));
         $this->info('teams_module: '.(class_exists('\Team') ? 'yes' : 'no'));
 
         return 0;

@@ -34,28 +34,20 @@ class OutlineProvider implements KnowledgeProvider
         return true;
     }
 
-    public function listGroups($baseUrl, $adminApiKey)
+    public function testConnection($baseUrl, $apiKey)
     {
-        $result = $this->client->call($baseUrl, $adminApiKey, 'groups.list', [
-            'limit' => 100,
-        ]);
+        $result = $this->client->call($baseUrl, $apiKey, 'auth.info', []);
         if (!$result['ok']) {
-            return [];
-        }
-
-        $groups = [];
-        $data = is_array($result['data']) ? $result['data'] : [];
-        foreach ($data as $row) {
-            if (!is_array($row) || empty($row['id'])) {
-                continue;
-            }
-            $groups[] = [
-                'id' => (string) $row['id'],
-                'name' => isset($row['name']) ? (string) $row['name'] : (string) $row['id'],
+            return [
+                'ok' => false,
+                'message' => (string) ($result['error'] ?: 'auth_failed'),
             ];
         }
 
-        return $groups;
+        return [
+            'ok' => true,
+            'message' => 'ok',
+        ];
     }
 
     public function search($baseUrl, $teamApiKey, $query)

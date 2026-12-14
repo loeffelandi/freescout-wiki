@@ -79,9 +79,9 @@ $teams = [
     new StubTeam(3, 'Broken'),
 ];
 $connections = [
-    1 => ['provider' => 'hr', 'group_id' => 'g1', 'group_name' => 'HR', 'api_key' => 'key-hr'],
-    2 => ['provider' => 'support', 'group_id' => 'g2', 'group_name' => 'Support', 'api_key' => 'key-sup'],
-    3 => ['provider' => 'broken', 'group_id' => 'g3', 'group_name' => 'Broken', 'api_key' => 'key-bad'],
+    1 => ['provider' => 'hr', 'api_key' => 'key-hr'],
+    2 => ['provider' => 'support', 'api_key' => 'key-sup'],
+    3 => ['provider' => 'broken', 'api_key' => 'key-bad'],
 ];
 
 $accessBoth = new TeamAccess(
@@ -142,20 +142,18 @@ $scrubbed = TeamAccess::scrubSecrets([
     'status' => 'success',
     'api_key' => 'secret',
     'admin_api_key' => 'admin-secret',
-    'groups' => [['id' => '1', 'name' => 'HR']],
+    'hits' => [['id' => '1', 'title' => 'HR']],
     'nested' => ['authorization' => 'Bearer x', 'ok' => true],
 ]);
 expect('api_key removed', !array_key_exists('api_key', $scrubbed));
 expect('admin_api_key removed', !array_key_exists('admin_api_key', $scrubbed));
 expect('nested auth removed', !array_key_exists('authorization', $scrubbed['nested']));
-expect('groups kept', $scrubbed['groups'][0]['name'] === 'HR');
+expect('hits kept', $scrubbed['hits'][0]['title'] === 'HR');
 
 // Ensure public connection view never includes the key.
 require_once dirname(__DIR__).'/Support/TeamConnection.php';
 $view = \Modules\Wiki\Support\TeamConnection::publicView([
     'provider' => 'outline',
-    'group_id' => 'g1',
-    'group_name' => 'HR',
     'api_key' => 'super-secret',
 ]);
 expect('public view has no api_key', !array_key_exists('api_key', $view) && $view['has_key'] === true);

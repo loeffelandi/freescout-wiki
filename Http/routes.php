@@ -20,10 +20,10 @@ Route::group([
         'laroute' => false,
     ])->name('wiki.teams.save')->where('id', '[0-9]+');
 
-    Route::post('/wiki/groups', [
-        'uses' => 'WikiTeamController@groups',
+    Route::post('/wiki/test', [
+        'uses' => 'WikiTeamController@test',
         'laroute' => true,
-    ])->name('wiki.groups');
+    ])->name('wiki.test');
 
     Route::post('/wiki/ticket/panel', [
         'uses' => 'WikiTicketController@panel',

@@ -47,7 +47,8 @@ class CurlHttpTransport implements HttpTransport
         $raw = curl_exec($ch);
         $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $curlError = curl_error($ch);
-        curl_close($ch);
+        // Do not call curl_close(): PHP 8.5 deprecates it and FreeScout turns
+        // that into a 500 ErrorException.
 
         if ($raw === false) {
             return [

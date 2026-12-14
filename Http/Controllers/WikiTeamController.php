@@ -37,7 +37,7 @@ class WikiTeamController extends Controller
     }
 
     /**
-     * Edit provider, group and key for one team.
+     * Edit provider and service-account key for one team.
      */
     public function edit($id)
     {
@@ -56,12 +56,12 @@ class WikiTeamController extends Controller
             'connection' => TeamConnection::publicView($connection),
             'providers' => $registry->choices(),
             'baseUrl' => InstanceSettings::baseUrl(),
-            'hasAdminKey' => InstanceSettings::hasAdminKey(),
+            'testUrl' => route('wiki.test'),
         ]);
     }
 
     /**
-     * Persist a complete team connection. Incomplete saves are rejected.
+     * Persist provider + API key. Incomplete saves are rejected.
      */
     public function save(Request $request, $id)
     {
@@ -82,15 +82,13 @@ class WikiTeamController extends Controller
 
         $result = TeamConnection::save($team, [
             'provider' => $provider,
-            'group_id' => (string) $request->input('group_id', ''),
-            'group_name' => (string) $request->input('group_name', ''),
             'api_key' => (string) $request->input('api_key', ''),
         ]);
 
         if ($result !== true) {
             return redirect()
                 ->route('wiki.teams.edit', ['id' => $id])
-                ->with('flash_error', __('Provider, group and API key are required.'));
+                ->with('flash_error', __('Provider and API key are required.'));
         }
 
         return redirect()
@@ -99,19 +97,46 @@ class WikiTeamController extends Controller
     }
 
     /**
-     * Groups list via admin key only. Never returns the admin key.
+     * Probe base URL + team service-account key. Never echoes the key.
      */
-    public function groups(Request $request)
+    public function test(Request $request)
     {
         $this->authorizeAdmin();
 
         $baseUrl = InstanceSettings::baseUrl();
-        $adminKey = InstanceSettings::adminApiKey();
-        if ($baseUrl === '' || $adminKey === '') {
+        if ($baseUrl === '') {
             return response()->json(TeamAccess::scrubSecrets([
                 'status' => 'error',
-                'msg' => __('Set the wiki base URL and admin key first.'),
-                'groups' => [],
+                'msg' => __('Set the wiki base URL under Manage → Settings → Wiki first.'),
+            ]));
+        }
+
+        if (!preg_match('#^https://#i', $baseUrl)) {
+            return response()->json(TeamAccess::scrubSecrets([
+                'status' => 'error',
+                'msg' => __('Base URL must start with https://'),
+            ]));
+        }
+
+        $apiKey = trim((string) $request->input('api_key', ''));
+        $teamId = (int) $request->input('team_id', 0);
+        if ($apiKey === '' || preg_match('#^\*+$#', $apiKey)) {
+            $team = $teamId ? $this->findTeam($teamId) : null;
+            $connection = $team ? TeamConnection::get($team) : null;
+            $apiKey = $connection ? $connection['api_key'] : '';
+        }
+
+        if ($apiKey === '') {
+            return response()->json(TeamAccess::scrubSecrets([
+                'status' => 'error',
+                'msg' => __('Paste a service account API key first.'),
+            ]));
+        }
+
+        if (InstanceSettings::looksLikeUrl($apiKey)) {
+            return response()->json(TeamAccess::scrubSecrets([
+                'status' => 'error',
+                'msg' => __('The API key looks like a URL. Paste the Outline key (starts with ol_api_), not the base URL.'),
             ]));
         }
 
@@ -123,15 +148,30 @@ class WikiTeamController extends Controller
             return response()->json(TeamAccess::scrubSecrets([
                 'status' => 'error',
                 'msg' => __('Unknown provider.'),
-                'groups' => [],
             ]));
         }
 
-        $groups = $provider->listGroups($baseUrl, $adminKey);
+        try {
+            $result = $provider->testConnection($baseUrl, $apiKey);
+        } catch (\Throwable $e) {
+            \Helper::logException($e);
+
+            return response()->json(TeamAccess::scrubSecrets([
+                'status' => 'error',
+                'msg' => __('Connection test failed.'),
+            ]));
+        }
+
+        if (empty($result['ok'])) {
+            return response()->json(TeamAccess::scrubSecrets([
+                'status' => 'error',
+                'msg' => isset($result['message']) ? (string) $result['message'] : __('Connection test failed.'),
+            ]));
+        }
 
         return response()->json(TeamAccess::scrubSecrets([
             'status' => 'success',
-            'groups' => $groups,
+            'msg' => __('Connection OK'),
         ]));
     }
 
