@@ -77,7 +77,7 @@
     "Create share": "Create share",
     "Cancel": "Cancel",
     "Share duration must be 1 to 7 days.": "Share duration must be 1 to 7 days.",
-    "Cannot create a new share with this key.": "Cannot create a new share with this key.",
+    "Cannot create a new share with this key.": "This team's wiki key cannot create public shares for this document (read-only access, wrong team key, or sharing disabled for the collection).",
     "Share wiki with customer": "Share wiki with customer",
     "Sent to customer": "Sent to customer",
     "Collections cannot be shared with the customer.": "Collections cannot be shared with the customer.",

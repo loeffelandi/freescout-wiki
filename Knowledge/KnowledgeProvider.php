@@ -108,6 +108,16 @@ interface KnowledgeProvider
     public function findActiveShare($baseUrl, #[\SensitiveParameter] $teamApiKey, $documentId);
 
     /**
+     * Whether this team key is allowed to create/publish a customer share for the document.
+     *
+     * @param string $baseUrl
+     * @param string $teamApiKey
+     * @param string $documentId
+     * @return bool
+     */
+    public function canCreateShare($baseUrl, #[\SensitiveParameter] $teamApiKey, $documentId);
+
+    /**
      * Optional customer share. Providers that cannot share return an error.
      * Creating MUST NOT alter an already-active share; callers should use findActiveShare first.
      *

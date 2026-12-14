@@ -822,9 +822,9 @@
         editorInsert.textarea = null;
     }
 
-    function openEditorWikiInsert(textarea) {
+    function openEditorWikiInsert(textarea, triggerEl) {
         editorInsert.active = true;
-        editorInsert.forReply = !isNoteCompose();
+        editorInsert.forReply = !isNoteEditor(textarea || triggerEl);
         editorInsert.textarea = textarea || null;
         editorInsert.pendingHtml = null;
         if (textarea) {
@@ -863,7 +863,7 @@
         if (!doc.document_id) {
             return;
         }
-        if (editorInsert.forReply || !isNoteCompose()) {
+        if (editorInsert.forReply) {
             prepareCustomerShare(doc, { forEditor: true });
             return;
         }
@@ -886,12 +886,42 @@
         return !!val && String(val) !== '0';
     }
 
+    function isNoteEditor(el) {
+        if (el) {
+            var $el = $(el);
+            // Existing note edit form (.thread-editor-container.conv-note-block / .thread-type-note)
+            // and new note compose (.conv-reply-block.conv-note-block).
+            if ($el.closest('.conv-note-block, .thread-type-note').length) {
+                return true;
+            }
+            var $replyBlock = $el.closest('.conv-reply-block');
+            if ($replyBlock.length) {
+                if ($replyBlock.hasClass('conv-note-block')) {
+                    return true;
+                }
+                var $input = $replyBlock.find(':input[name="is_note"]:first');
+                if ($input.length) {
+                    var val = $input.val();
+                    return !!val && String(val) !== '0';
+                }
+                return false;
+            }
+            var $threadEditor = $el.closest('.thread-editor-container');
+            if ($threadEditor.length) {
+                return $threadEditor.hasClass('conv-note-block');
+            }
+        }
+        return isNoteCompose();
+    }
+
     function syncEditorWikiButtons() {
         $('.wiki-editor-btn-group').removeClass('hide');
-        var tip = isNoteCompose()
-            ? (root().data('editor-label') || 'Link wiki page')
-            : (root().data('editor-reply-label') || 'Share wiki with customer');
-        $('.wiki-editor-btn').attr('data-tip', tip).attr('aria-label', tip);
+        var noteTip = root().data('editor-label') || 'Link wiki page';
+        var replyTip = root().data('editor-reply-label') || 'Share wiki with customer';
+        $('.wiki-editor-btn').each(function () {
+            var tip = isNoteEditor(this) ? noteTip : replyTip;
+            $(this).attr('data-tip', tip).attr('aria-label', tip);
+        });
     }
 
     function injectEditorButtons() {
@@ -919,7 +949,7 @@
                 });
                 b.addEventListener('click', function (e) {
                     e.preventDefault();
-                    openEditorWikiInsert(textarea);
+                    openEditorWikiInsert(textarea, b);
                 });
                 group.appendChild(b);
                 if (toolbar.firstChild) {

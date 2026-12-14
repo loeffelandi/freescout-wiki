@@ -88,14 +88,18 @@ class CustomerShareAction
             $result['provider'] = $providerName;
             $result['team_id'] = (int) $row['team_id'];
             $result['document_id'] = (string) $documentId;
-            $result['can_create'] = $provider->supportsCustomerLink();
+            if (!array_key_exists('can_create', $result)) {
+                $result['can_create'] = $provider->supportsCustomerLink();
+            }
 
             if (!empty($result['ok'])) {
                 if (!empty($result['url'])) {
                     return $result;
                 }
-                if (!empty($result['needs_create']) && $needsCreate === null) {
-                    $needsCreate = $result;
+                if (!empty($result['needs_create'])) {
+                    if ($needsCreate === null || (empty($needsCreate['can_create']) && !empty($result['can_create']))) {
+                        $needsCreate = $result;
+                    }
                 }
                 continue;
             }

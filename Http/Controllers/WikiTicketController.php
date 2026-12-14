@@ -199,6 +199,9 @@ class WikiTicketController extends Controller
                 'invalid_base_url' => __('Base URL must be an https URL with a host.'),
                 'https_required' => __('Base URL must be an https URL with a host.'),
                 'invalid_share_url' => __('Could not prepare customer link.'),
+                'share_forbidden' => __('Cannot create a new share with this key.'),
+                'http_403' => __('Cannot create a new share with this key.'),
+                'authorization_error' => __('Cannot create a new share with this key.'),
                 'share_failed' => __('Could not create share.'),
                 'share_publish_failed' => __('Could not publish share.'),
             ];

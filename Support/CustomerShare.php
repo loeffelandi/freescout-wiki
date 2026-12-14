@@ -107,12 +107,19 @@ class CustomerShare
         }
 
         $wantCreate = !empty($options['create']);
+        $canCreate = $provider->supportsCustomerLink()
+            && (!method_exists($provider, 'canCreateShare') || $provider->canCreateShare($baseUrl, $apiKey, $documentId));
         if (!$wantCreate) {
             return [
                 'ok' => true,
                 'needs_create' => true,
                 'created' => false,
+                'can_create' => $canCreate,
             ];
+        }
+
+        if (!$canCreate) {
+            return ['ok' => false, 'error' => 'share_forbidden'];
         }
 
         $days = self::validateDays(isset($options['days']) ? $options['days'] : self::DAYS_DEFAULT);

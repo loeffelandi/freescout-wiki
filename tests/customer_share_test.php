@@ -164,6 +164,61 @@ try {
 }
 expect('CustomerShare::resolve hides apiKey in trace', strpos($traceText, 'ol_api_') === false && strpos($traceText, 'CUSTOMER_SECRET') === false);
 
+// Outline 1.13 shares.info returns HTTP 204 when no share exists, and documents.info policy decides can_create.
+$http204Ro = new FakeHttpTransport();
+$http204Ro->responses['shares.info'] = ['status' => 204, 'body' => null, 'raw' => '', 'error' => null];
+$http204Ro->responses['documents.info'] = [
+    'status' => 200,
+    'body' => [
+        'ok' => true,
+        'data' => ['id' => 'doc-ro'],
+        'policies' => [['id' => 'doc-ro', 'abilities' => ['read' => true, 'share' => false]]],
+    ],
+    'raw' => '',
+    'error' => null,
+];
+$outline204Ro = new OutlineProvider($http204Ro);
+$res204Ro = CustomerShare::resolve($outline204Ro, 'https://wiki.example', 'k', 'doc-ro', ['create' => false]);
+expect('204 treated as needs_create with can_create=false', !empty($res204Ro['ok']) && !empty($res204Ro['needs_create']) && empty($res204Ro['can_create']));
+$resCreateRo = CustomerShare::resolve($outline204Ro, 'https://wiki.example', 'k', 'doc-ro', ['create' => true, 'days' => 3]);
+expect('create blocked when share ability false', empty($resCreateRo['ok']) && ($resCreateRo['error'] ?? '') === 'share_forbidden');
+
+// Outline 1.13 shares.info returns data.shares[] array and truthy share policy array enables can_create.
+$httpSharesArr = new FakeHttpTransport();
+$httpSharesArr->responses['shares.info'] = [
+    'status' => 200,
+    'body' => [
+        'ok' => true,
+        'data' => [
+            'shares' => [
+                ['id' => 'sh-unpub', 'published' => false, 'url' => 'https://wiki.example/s/sh-unpub'],
+                ['id' => 'sh-live', 'published' => true, 'url' => 'https://wiki.example/s/sh-live', 'allowIndexing' => false, 'expiresAt' => null],
+            ],
+        ],
+    ],
+    'raw' => '',
+    'error' => null,
+];
+$outlineArr = new OutlineProvider($httpSharesArr);
+$resArr = CustomerShare::resolve($outlineArr, 'https://wiki.example', 'k', 'doc-live', ['create' => false]);
+expect('data.shares[] finds published share', !empty($resArr['ok']) && ($resArr['url'] ?? '') === 'https://wiki.example/s/sh-live' && empty($resArr['needs_create']));
+
+$http204Rw = new FakeHttpTransport();
+$http204Rw->responses['shares.info'] = ['status' => 204, 'body' => null, 'raw' => '', 'error' => null];
+$http204Rw->responses['documents.info'] = [
+    'status' => 200,
+    'body' => [
+        'ok' => true,
+        'data' => ['id' => 'doc-rw'],
+        'policies' => [['id' => 'doc-rw', 'abilities' => ['read' => ['u1'], 'share' => ['u1']]]],
+    ],
+    'raw' => '',
+    'error' => null,
+];
+$outline204Rw = new OutlineProvider($http204Rw);
+$res204Rw = CustomerShare::resolve($outline204Rw, 'https://wiki.example', 'k', 'doc-rw', ['create' => false]);
+expect('truthy share policy allows create', !empty($res204Rw['ok']) && !empty($res204Rw['needs_create']) && !empty($res204Rw['can_create']));
+
 if ($failed) {
     fwrite(STDERR, "$failed failed\n");
     exit(1);

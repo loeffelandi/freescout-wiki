@@ -196,6 +196,11 @@ class FakeProvider implements KnowledgeProvider
         return null;
     }
 
+    public function canCreateShare($baseUrl, #[\SensitiveParameter] $teamApiKey, $documentId)
+    {
+        return (bool) $this->canShare;
+    }
+
     public function customerLink($baseUrl, #[\SensitiveParameter] $teamApiKey, $documentId, array $options)
     {
         if (!$this->canShare) {

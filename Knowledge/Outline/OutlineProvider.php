@@ -293,13 +293,13 @@ class OutlineProvider implements KnowledgeProvider
             return null;
         }
 
-        // Outline: shares.info accepts documentId; shares.list does not filter by document.
+        // Outline: shares.info accepts documentId and returns 204 when no share exists.
         $result = $this->client->call($baseUrl, $teamApiKey, 'shares.info', [
             'documentId' => $documentId,
         ]);
         if (!$result['ok']) {
             $err = (string) ($result['error'] ?: '');
-            if ($result['status'] === 404 || stripos($err, 'not_found') !== false || stripos($err, 'not found') !== false) {
+            if ($result['status'] === 204 || $result['status'] === 404 || stripos($err, 'not_found') !== false || stripos($err, 'not found') !== false) {
                 return null;
             }
 
@@ -308,32 +308,77 @@ class OutlineProvider implements KnowledgeProvider
             ];
         }
 
-        $row = is_array($result['data']) ? $result['data'] : null;
-        if (!$row || empty($row['id']) || empty($row['published'])) {
-            return null;
+        $data = is_array($result['data']) ? $result['data'] : [];
+        $rows = [];
+        if (isset($data['shares']) && is_array($data['shares'])) {
+            $rows = $data['shares'];
+        } elseif (!empty($data['id'])) {
+            $rows = [$data];
         }
 
-        $expiresAt = isset($row['expiresAt']) ? (string) $row['expiresAt'] : '';
-        if ($expiresAt !== '') {
-            $ts = strtotime($expiresAt);
-            if ($ts !== false && $ts <= time()) {
-                return null;
+        foreach ($rows as $row) {
+            if (!is_array($row) || empty($row['id']) || empty($row['published'])) {
+                continue;
+            }
+
+            $expiresAt = isset($row['expiresAt']) ? (string) $row['expiresAt'] : '';
+            if ($expiresAt !== '') {
+                $ts = strtotime($expiresAt);
+                if ($ts !== false && $ts <= time()) {
+                    continue;
+                }
+            }
+
+            $url = !empty($row['url'])
+                ? (string) $row['url']
+                : rtrim((string) $baseUrl, '/').'/s/'.(string) $row['id'];
+
+            return [
+                'id' => (string) $row['id'],
+                'url' => $url,
+                'expires_at' => $expiresAt !== '' ? $expiresAt : null,
+                'allow_indexing' => !empty($row['allowIndexing']),
+            ];
+        }
+
+        return null;
+    }
+
+    public function canCreateShare($baseUrl, #[\SensitiveParameter] $teamApiKey, $documentId)
+    {
+        $documentId = (string) $documentId;
+        if ($documentId === '') {
+            return false;
+        }
+
+        $result = $this->client->call($baseUrl, $teamApiKey, 'documents.info', [
+            'id' => $documentId,
+        ]);
+        if (!$result['ok']) {
+            return false;
+        }
+
+        $policies = isset($result['policies']) && is_array($result['policies']) ? $result['policies'] : [];
+        if (!$policies) {
+            return true;
+        }
+        foreach ($policies as $policy) {
+            if (!is_array($policy) || !isset($policy['abilities']) || !is_array($policy['abilities'])) {
+                continue;
+            }
+            if (isset($policy['id']) && (string) $policy['id'] !== $documentId) {
+                continue;
+            }
+            if (array_key_exists('share', $policy['abilities'])) {
+                return !empty($policy['abilities']['share']);
             }
         }
-
-        $url = '';
-        if (!empty($row['url'])) {
-            $url = (string) $row['url'];
-        } else {
-            $url = rtrim((string) $baseUrl, '/').'/s/'.(string) $row['id'];
+        $first = $policies[0] ?? null;
+        if (is_array($first) && isset($first['abilities']) && is_array($first['abilities']) && array_key_exists('share', $first['abilities'])) {
+            return !empty($first['abilities']['share']);
         }
 
-        return [
-            'id' => (string) $row['id'],
-            'url' => $url,
-            'expires_at' => $expiresAt !== '' ? $expiresAt : null,
-            'allow_indexing' => !empty($row['allowIndexing']),
-        ];
+        return true;
     }
 
     public function customerLink($baseUrl, #[\SensitiveParameter] $teamApiKey, $documentId, array $options)

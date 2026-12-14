@@ -77,7 +77,7 @@
     "Create share": "Freigabe anlegen",
     "Cancel": "Abbrechen",
     "Share duration must be 1 to 7 days.": "Freigabedauer muss 1 bis 7 Tage sein.",
-    "Cannot create a new share with this key.": "Mit diesem Schlüssel kann keine neue Freigabe angelegt werden.",
+    "Cannot create a new share with this key.": "Der Wiki-Schlüssel dieses Teams darf für dieses Dokument keine öffentliche Freigabe anlegen (nur Lesezugriff, falscher Team-Schlüssel oder Teilen in der Sammlung deaktiviert).",
     "Share wiki with customer": "Wiki an Kunden teilen",
     "Sent to customer": "An Kunden gesendet",
     "Collections cannot be shared with the customer.": "Sammlungen können nicht an den Kunden geteilt werden.",

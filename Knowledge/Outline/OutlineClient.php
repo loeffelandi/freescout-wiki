@@ -73,6 +73,7 @@ class OutlineClient
         return [
             'ok' => true,
             'data' => isset($bodyData['data']) ? $bodyData['data'] : $bodyData,
+            'policies' => isset($bodyData['policies']) && is_array($bodyData['policies']) ? $bodyData['policies'] : [],
             'status' => $status,
             'error' => null,
         ];
