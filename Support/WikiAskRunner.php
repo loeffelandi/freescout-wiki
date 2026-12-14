@@ -16,7 +16,7 @@ class WikiAskRunner
      * @param callable|null $readFn function(array $hit): string document text, empty to keep the snippet
      * @return array<string, mixed>
      */
-    public static function run($conversationId, $scopeHash, #[\SensitiveParameter] array $params, $http, callable $searchFn, callable $readFn = null)
+    public static function run($conversationId, $scopeHash, #[\SensitiveParameter] array $params, $http, callable $searchFn, ?callable $readFn = null)
     {
         $cid = (int) $conversationId;
         $scope = (string) $scopeHash;
