@@ -1,7 +1,7 @@
 <?php
 
 return [
-    'name' => 'Wiki',
+    'name' => 'Wiki Connector',
     'providers' => [
         'outline' => \Modules\Wiki\Knowledge\Outline\OutlineProvider::class,
     ],

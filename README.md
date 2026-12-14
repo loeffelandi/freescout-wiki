@@ -1,4 +1,4 @@
-# Wiki
+# Wiki Connector
 
 Connects a knowledge base to FreeScout tickets. On a conversation an agent can search and read articles, link a page to the ticket, leave an internal note, share a link with the customer, or create a document in the wiki.
 

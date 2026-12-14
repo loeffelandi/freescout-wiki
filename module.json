@@ -1,5 +1,5 @@
 {
-    "name": "Wiki",
+    "name": "Wiki Connector",
     "alias": "wiki",
     "description": "Connect open-source knowledge bases to FreeScout mailboxes and, when installed, teams. Outline is the first provider.",
     "version": "0.1.0",
@@ -15,7 +15,7 @@
     "sha256sumsUrl": "https://github.com/NeptunedGmbH/freescout-wiki/releases/latest/download/SHA256SUMS",
     "healthCommand": "wiki:health",
     "license": "MIT",
-    "keywords": ["wiki", "outline", "knowledge"],
+    "keywords": ["wiki", "connector", "outline", "knowledge"],
     "active": 0,
     "order": 0,
     "providers": [

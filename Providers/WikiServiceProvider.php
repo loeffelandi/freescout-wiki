@@ -122,7 +122,7 @@ class WikiServiceProvider extends ServiceProvider
 
         \Eventy::addFilter('settings.sections', function ($sections) {
             $sections['wiki'] = [
-                'title' => __('Wiki'),
+                'title' => __('Wiki Connector'),
                 'icon' => 'book',
                 'order' => 640,
             ];
