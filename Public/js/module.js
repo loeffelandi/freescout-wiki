@@ -13,8 +13,13 @@
         pendingHtml: null
     };
     var askState = {
+        question: '',
         answer: '',
-        sources: []
+        answerHtml: '',
+        sources: [],
+        searchQuery: '',
+        loading: false,
+        error: ''
     };
 
     function root() {
@@ -448,9 +453,11 @@
         }
         var insert = !!editorInsert.active;
         modal.toggleClass('wiki-modal-insert-mode', insert);
+        modal.find('.wiki-modal-tabs').toggleClass('hide', insert || !askEnabled());
         modal.find('.wiki-reader-actions-normal').toggleClass('hide', insert);
         modal.find('.wiki-reader-actions-insert').toggleClass('hide', !insert);
         if (insert) {
+            setModalTab(modal, 'search');
             var hint = root().data('editor-insert-hint') || '';
             if (hint) {
                 modal.find('.wiki-status').text(hint);
@@ -560,61 +567,195 @@
         });
     }
 
-    function renderAskAnswer(answer, sources) {
-        var $box = $('#wiki-ask-answer');
-        var $note = $('#wiki-ask-note');
-        askState.answer = String(answer || '');
-        askState.sources = $.isArray(sources) ? sources : [];
-        if (!askState.answer) {
-            $box.addClass('hide').empty();
-            $note.addClass('hide');
-            return;
-        }
-        var html = $('<div/>').text(askState.answer).html().replace(/\n/g, '<br>');
-        if (askState.sources.length) {
-            html += '<ul class="wiki-ask-sources">';
-            askState.sources.forEach(function (src) {
-                var title = src.title || src.id || '';
-                html += '<li>' + $('<div/>').text(title).html() + '</li>';
-            });
-            html += '</ul>';
-        }
-        $box.html(html).removeClass('hide');
-        $note.removeClass('hide');
+    function askEnabled() {
+        var $el = root();
+        return String($el.attr('data-ask-enabled') || $el.data('ask-enabled') || '') === '1';
     }
 
-    function runAsk() {
+    function setModalTab($modal, tab) {
+        $modal = $modal || $openModal;
+        if (!$modal || !$modal.length) {
+            return;
+        }
+        var active = (tab === 'ask' && askEnabled() && !editorInsert.active) ? 'ask' : 'search';
+        $modal.find('.wiki-modal-tabs > li').each(function () {
+            $(this).toggleClass('active', $(this).attr('data-wiki-tab') === active);
+        });
+        $modal.find('.wiki-modal-pane-search').toggleClass('hide', active !== 'search');
+        $modal.find('.wiki-modal-pane-ask').toggleClass('hide', active !== 'ask');
+        if (active === 'ask') {
+            renderAskModal($modal);
+        }
+    }
+
+    function renderAskModal($modal) {
+        $modal = $modal || $openModal;
+        if (!$modal || !$modal.length) {
+            return;
+        }
         var $el = root();
-        if (String($el.attr('data-ask-enabled') || $el.data('ask-enabled') || '') !== '1') {
+        var $input = $modal.find('.wiki-modal-ask-input');
+        var $btn = $modal.find('.wiki-modal-ask-submit');
+        var $note = $modal.find('.wiki-modal-ask-note');
+        var $status = $modal.find('.wiki-modal-ask-status');
+        var $query = $modal.find('.wiki-modal-ask-query');
+        var $ans = $modal.find('.wiki-modal-ask-answer');
+        var $sources = $modal.find('.wiki-modal-ask-sources');
+
+        if (askState.question && $.trim($input.val() || '') !== askState.question) {
+            $input.val(askState.question);
+        } else if (!askState.question && !$.trim($input.val() || '')) {
+            $input.val($('#wiki-ask-input').val() || '');
+        }
+
+        $btn.prop('disabled', !!askState.loading);
+        $('#wiki-ask-submit').prop('disabled', !!askState.loading);
+
+        if (askState.loading) {
+            $status.removeClass('hide text-danger').addClass('text-muted')
+                .text($el.data('ask-loading-label') || 'Loading…');
+        } else if (askState.error) {
+            $status.removeClass('hide text-muted').addClass('text-danger')
+                .text(askState.error);
+        } else {
+            $status.addClass('hide').removeClass('text-danger text-muted').text('');
+        }
+
+        if (askState.searchQuery) {
+            var qLabel = $el.data('ask-search-query-label') || 'Search terms';
+            $query.removeClass('hide').text(qLabel + ': ' + askState.searchQuery);
+        } else {
+            $query.addClass('hide').text('');
+        }
+
+        if (askState.answerHtml) {
+            $ans.html(askState.answerHtml);
+            $note.removeClass('hide').prop('disabled', !!askState.loading);
+            $('#wiki-ask-open-last').removeClass('hide');
+        } else if (askState.answer) {
+            $ans.html($('<div/>').text(askState.answer).html().replace(/\n/g, '<br>'));
+            $note.removeClass('hide').prop('disabled', !!askState.loading);
+            $('#wiki-ask-open-last').removeClass('hide');
+        } else {
+            var hint = $el.data('ask-empty-hint-label') || '';
+            $ans.html('<span class="wiki-reader-placeholder">' + escapeAttr(hint) + '</span>');
+            $note.addClass('hide');
+        }
+
+        $sources.empty();
+        if (askState.sources && askState.sources.length) {
+            var sourcesLabel = $el.data('ask-sources-label') || 'Sources';
+            $sources.append(
+                $('<div class="wiki-ask-sources-head"/>').text(sourcesLabel + ' (' + askState.sources.length + ')')
+            );
+            var $list = $('<ol class="wiki-ask-sources-list"/>').appendTo($sources);
+            askState.sources.forEach(function (src, idx) {
+                var title = src.title || src.id || '';
+                var provider = src.provider || 'outline';
+                var teamId = src.team_id || 0;
+                var docId = src.id || '';
+                var col = collectionLabel(src.collection);
+                var openUrl = src.open_url || '';
+                if (!openUrl && src.base_url) {
+                    openUrl = absoluteOutlineUrl(src.url || '', docId, src.base_url);
+                }
+
+                var $li = $('<li class="wiki-ask-source-item"/>');
+                $li.append($('<span class="wiki-ask-source-num"/>').text('[' + (idx + 1) + ']'));
+
+                var $main = $('<div class="wiki-ask-source-main"/>').appendTo($li);
+                $('<a href="#" class="wiki-ask-source-open"/>')
+                    .attr('data-provider', provider)
+                    .attr('data-team-id', teamId)
+                    .attr('data-document-id', docId)
+                    .attr('data-title', title)
+                    .attr('data-collection', src.collection || '')
+                    .attr('data-url', src.url || '')
+                    .attr('data-base-url', src.base_url || '')
+                    .text(title)
+                    .appendTo($main);
+                if (col) {
+                    $('<div class="text-help small"/>').text(col).appendTo($main);
+                }
+
+                if (openUrl) {
+                    var openLabel = openInLabel(provider);
+                    $('<a class="btn btn-default btn-xs wiki-icon-btn wiki-tip" target="_blank" rel="noopener noreferrer"/>')
+                        .attr('href', openUrl)
+                        .attr('data-tip', openLabel)
+                        .attr('aria-label', openLabel)
+                        .append($('<i class="glyphicon glyphicon-new-window" aria-hidden="true"/>'))
+                        .appendTo($li);
+                }
+                $list.append($li);
+            });
+            $sources.removeClass('hide');
+        } else {
+            $sources.addClass('hide');
+        }
+    }
+
+    function runAsk(explicitQuestion) {
+        var $el = root();
+        if (!askEnabled()) {
             return;
         }
-        var question = $.trim($('#wiki-ask-input').val() || '');
-        var $status = $('#wiki-ask-status').addClass('hide').text('');
-        var $btn = $('#wiki-ask-submit').prop('disabled', true);
+        var raw = typeof explicitQuestion === 'string'
+            ? explicitQuestion
+            : ($('#wiki-ask-input').val() || '');
+        var question = $.trim(raw);
         if (!question) {
-            $btn.prop('disabled', false);
             return;
         }
+        askState.question = question;
+        askState.loading = true;
+        askState.error = '';
+        $('#wiki-ask-input').val(question);
+        $('#wiki-ask-status').addClass('hide').text('');
+
+        ensureModal(function (modal) {
+            setModalTab(modal, 'ask');
+            modal.find('.wiki-modal-ask-input').val(question);
+            renderAskModal(modal);
+        });
+
         post($el.data('ask-url'), { question: question }).done(function (data) {
+            askState.loading = false;
             if (data && $.isArray(data.hits)) {
                 $el.data('fingerprint', data.fingerprint || '');
                 setHits(data.hits);
                 if (data.search_query) {
                     $('#wiki-search-input').val(data.search_query);
+                    if ($openModal && $openModal.length) {
+                        $openModal.find('.wiki-search-input').val(data.search_query);
+                    }
                 }
             }
             if (!data || data.status !== 'success') {
-                $status.removeClass('hide').text(
-                    (data && data.msg) || $el.data('ask-error-label') || 'Error'
-                );
-                // Keep existing hits usable when the model fails after search.
+                askState.error = (data && data.msg) || $el.data('ask-error-label') || 'Error';
+                if ($openModal && $openModal.length) {
+                    renderAskModal($openModal);
+                } else {
+                    $('#wiki-ask-status').removeClass('hide').text(askState.error);
+                }
                 return;
             }
-            renderAskAnswer(data.answer || '', data.sources || []);
+            askState.answer = String(data.answer || '');
+            askState.answerHtml = String(data.answer_html || '');
+            askState.sources = $.isArray(data.sources) ? data.sources : [];
+            askState.searchQuery = String(data.search_query || '');
+            askState.error = '';
+            if ($openModal && $openModal.length) {
+                renderAskModal($openModal);
+            }
         }).fail(function () {
-            $status.removeClass('hide').text($el.data('ask-error-label') || 'Error');
-        }).always(function () {
-            $btn.prop('disabled', false);
+            askState.loading = false;
+            askState.error = $el.data('ask-error-label') || 'Error';
+            if ($openModal && $openModal.length) {
+                renderAskModal($openModal);
+            } else {
+                $('#wiki-ask-status').removeClass('hide').text(askState.error);
+            }
         });
     }
 
@@ -630,51 +771,77 @@
             return;
         }
         var placeholder = root().data('select-label') || 'Select a result to read.';
+        var searchTabLabel = root().data('ask-search-tab-label') || 'Search';
+        var askTabLabel = root().data('ask-label') || 'Ask wiki';
+        var askSubmitLabel = root().data('ask-submit-label') || 'Ask';
+        var askNoteLabel = root().data('ask-note-label') || 'Add answer as note';
+        var askPlaceholder = root().data('ask-placeholder-label') || '';
         // Outer wrapper must stay: FreeScout showModal uses $(body).html() and drops the root node.
         var body = [
             '<div><div class="wiki-modal">',
-            '  <div class="form-group">',
-            '    <div class="wiki-search-wrap">',
-            '      <input type="search" class="form-control wiki-search-input" placeholder="' + escapeAttr($('#wiki-search-input').attr('placeholder') || '') + '" autocomplete="off">',
-            '      <i class="glyphicon glyphicon-search wiki-search-icon" aria-hidden="true"></i>',
+            '  <ul class="nav nav-tabs wiki-modal-tabs' + (askEnabled() && !editorInsert.active ? '' : ' hide') + '">',
+            '    <li class="active" data-wiki-tab="search"><a href="#" class="wiki-modal-tab-btn" data-wiki-tab="search">' + escapeAttr(searchTabLabel) + '</a></li>',
+            '    <li data-wiki-tab="ask"><a href="#" class="wiki-modal-tab-btn" data-wiki-tab="ask">' + escapeAttr(askTabLabel) + '</a></li>',
+            '  </ul>',
+            '  <div class="wiki-modal-pane wiki-modal-pane-search">',
+            '    <div class="form-group">',
+            '      <div class="wiki-search-wrap">',
+            '        <input type="search" class="form-control wiki-search-input" placeholder="' + escapeAttr($('#wiki-search-input').attr('placeholder') || '') + '" autocomplete="off">',
+            '        <i class="glyphicon glyphicon-search wiki-search-icon" aria-hidden="true"></i>',
+            '      </div>',
             '    </div>',
-            '  </div>',
-            '  <div class="wiki-modal-grid">',
-            '    <div class="wiki-modal-list">',
-            '      <div class="wiki-modal-links wiki-links hide"></div>',
-            '      <div class="wiki-status text-help small margin-bottom"></div>',
-            '      <ul class="list-unstyled wiki-hit-list"></ul>',
-            '      <button type="button" class="btn btn-link btn-sm wiki-load-more hide">' +
+            '    <div class="wiki-modal-grid">',
+            '      <div class="wiki-modal-list">',
+            '        <div class="wiki-modal-links wiki-links hide"></div>',
+            '        <div class="wiki-status text-help small margin-bottom"></div>',
+            '        <ul class="list-unstyled wiki-hit-list"></ul>',
+            '        <button type="button" class="btn btn-link btn-sm wiki-load-more hide">' +
             '<i class="glyphicon glyphicon-chevron-down" aria-hidden="true"></i> ' +
             escapeAttr(root().data('more-label') || 'Load more') + '</button>',
-            '    </div>',
-            '    <div class="wiki-modal-reader">',
-            '      <div class="wiki-reader">',
-            '        <div class="wiki-reader-head">',
-            '          <strong class="wiki-reader-title"></strong>',
-            '          <div class="wiki-reader-actions wiki-reader-actions-normal">',
-            '            <button type="button" class="btn btn-default btn-sm wiki-icon-btn wiki-tip wiki-link hide" data-tip="' +
+            '      </div>',
+            '      <div class="wiki-modal-reader">',
+            '        <div class="wiki-reader">',
+            '          <div class="wiki-reader-head">',
+            '            <strong class="wiki-reader-title"></strong>',
+            '            <div class="wiki-reader-actions wiki-reader-actions-normal">',
+            '              <button type="button" class="btn btn-default btn-sm wiki-icon-btn wiki-tip wiki-link hide" data-tip="' +
             escapeAttr(actionLabel('link')) + '" aria-label="' +
             escapeAttr(actionLabel('link')) + '"><i class="glyphicon glyphicon-link" aria-hidden="true"></i></button>',
-            '            <button type="button" class="btn btn-default btn-sm wiki-icon-btn wiki-tip wiki-note hide" data-tip="' +
+            '              <button type="button" class="btn btn-default btn-sm wiki-icon-btn wiki-tip wiki-note hide" data-tip="' +
             escapeAttr(actionLabel('note')) + '" aria-label="' +
             escapeAttr(actionLabel('note')) + '"><i class="glyphicon glyphicon-comment" aria-hidden="true"></i></button>',
-            '            <button type="button" class="btn btn-default btn-sm wiki-icon-btn wiki-tip wiki-share hide" data-tip="' +
+            '              <button type="button" class="btn btn-default btn-sm wiki-icon-btn wiki-tip wiki-share hide" data-tip="' +
             escapeAttr(shareLabel()) + '" aria-label="' +
             escapeAttr(shareLabel()) + '"><i class="glyphicon glyphicon-share-alt" aria-hidden="true"></i></button>',
-            '            <a class="btn btn-default btn-sm wiki-icon-btn wiki-tip wiki-open-outline hide" href="#" target="_blank" rel="noopener noreferrer" data-tip="' +
+            '              <a class="btn btn-default btn-sm wiki-icon-btn wiki-tip wiki-open-outline hide" href="#" target="_blank" rel="noopener noreferrer" data-tip="' +
             escapeAttr(actionLabel('outline')) + '" aria-label="' +
             escapeAttr(actionLabel('outline')) + '"><i class="glyphicon glyphicon-new-window" aria-hidden="true"></i></a>',
-            '          </div>',
-            '          <div class="wiki-reader-actions wiki-reader-actions-insert hide">',
-            '            <button type="button" class="btn btn-default btn-sm wiki-icon-btn wiki-tip wiki-insert hide" data-tip="' +
+            '            </div>',
+            '            <div class="wiki-reader-actions wiki-reader-actions-insert hide">',
+            '              <button type="button" class="btn btn-default btn-sm wiki-icon-btn wiki-tip wiki-insert hide" data-tip="' +
             escapeAttr(insertLabel()) + '" aria-label="' +
             escapeAttr(insertLabel()) + '"><i class="glyphicon glyphicon-import" aria-hidden="true"></i></button>',
+            '            </div>',
             '          </div>',
+            '          <div class="wiki-reader-body"><span class="wiki-reader-placeholder">' + escapeAttr(placeholder) + '</span></div>',
+            '          <div class="wiki-reader-error text-danger small hide"></div>',
             '        </div>',
-            '        <div class="wiki-reader-body"><span class="wiki-reader-placeholder">' + escapeAttr(placeholder) + '</span></div>',
-            '        <div class="wiki-reader-error text-danger small hide"></div>',
             '      </div>',
+            '    </div>',
+            '  </div>',
+            '  <div class="wiki-modal-pane wiki-modal-pane-ask hide">',
+            '    <div class="wiki-modal-ask-form">',
+            '      <textarea class="form-control wiki-modal-ask-input" rows="3" placeholder="' + escapeAttr(askPlaceholder) + '"></textarea>',
+            '      <div class="wiki-modal-ask-actions">',
+            '        <button type="button" class="btn btn-primary btn-sm wiki-modal-ask-submit"><i class="glyphicon glyphicon-comment" aria-hidden="true"></i> ' + escapeAttr(askSubmitLabel) + '</button>',
+            '        <button type="button" class="btn btn-default btn-sm wiki-modal-ask-note hide">' + escapeAttr(askNoteLabel) + '</button>',
+            '        <span class="wiki-modal-ask-query text-help small hide"></span>',
+            '      </div>',
+            '      <div class="wiki-modal-ask-status small hide" aria-live="polite"></div>',
+            '    </div>',
+            '    <div class="wiki-modal-ask-result">',
+            '      <div class="wiki-modal-ask-answer wiki-reader-body"></div>',
+            '      <div class="wiki-modal-ask-sources hide"></div>',
             '    </div>',
             '  </div>',
             '</div></div>'
@@ -1268,6 +1435,7 @@
 
     function loadDocumentIntoModal($hit) {
         ensureModal(function (modal) {
+            setModalTab(modal, 'search');
             var reader = modalReader(modal);
             var $el = root();
             var provider = $hit.attr('data-provider') || $hit.data('provider') || 'outline';
@@ -1484,10 +1652,56 @@
 
     $(document).on('click', '#wiki-ask-submit', function (e) {
         e.preventDefault();
-        runAsk();
+        runAsk($('#wiki-ask-input').val() || '');
     });
 
-    $(document).on('click', '#wiki-ask-note', function (e) {
+    $(document).on('click', '#wiki-ask-open-last', function (e) {
+        e.preventDefault();
+        ensureModal(function (modal) {
+            setModalTab(modal, 'ask');
+        });
+    });
+
+    $(document).on('click', '.wiki-modal-tab-btn', function (e) {
+        e.preventDefault();
+        var tab = $(this).attr('data-wiki-tab') || 'search';
+        setModalTab($openModal, tab);
+    });
+
+    $(document).on('click', '.wiki-modal-ask-submit', function (e) {
+        e.preventDefault();
+        var $modal = $(this).closest('.wiki-modal');
+        runAsk($modal.find('.wiki-modal-ask-input').val() || '');
+    });
+
+    $(document).on('input', '.wiki-modal-ask-input', function () {
+        var val = $(this).val() || '';
+        askState.question = $.trim(val);
+        $('#wiki-ask-input').val(val);
+    });
+
+    $(document).on('keydown', '#wiki-ask-input, .wiki-modal-ask-input', function (e) {
+        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+            e.preventDefault();
+            runAsk($(this).val() || '');
+        }
+    });
+
+    $(document).on('click', '.wiki-ask-source-open', function (e) {
+        e.preventDefault();
+        var $a = $(this);
+        loadDocumentIntoModal(hitFromAttrs({
+            provider: $a.attr('data-provider') || 'outline',
+            'team-id': $a.attr('data-team-id') || 0,
+            'document-id': $a.attr('data-document-id') || '',
+            title: $a.attr('data-title') || $.trim($a.text()) || '',
+            collection: $a.attr('data-collection') || '',
+            url: $a.attr('data-url') || '',
+            'base-url': $a.attr('data-base-url') || ''
+        }));
+    });
+
+    $(document).on('click', '.wiki-modal-ask-note, #wiki-ask-note', function (e) {
         e.preventDefault();
         if (!askState.answer) {
             return;
@@ -1502,10 +1716,20 @@
                 window.location.reload();
                 return;
             }
-            $('#wiki-ask-status').removeClass('hide').text((data && data.msg) || 'Error');
+            askState.error = (data && data.msg) || 'Error';
+            if ($openModal && $openModal.length) {
+                renderAskModal($openModal);
+            } else {
+                $('#wiki-ask-status').removeClass('hide').text(askState.error);
+            }
             $btn.prop('disabled', false);
         }).fail(function () {
-            $('#wiki-ask-status').removeClass('hide').text($el.data('ask-error-label') || 'Error');
+            askState.error = $el.data('ask-error-label') || 'Error';
+            if ($openModal && $openModal.length) {
+                renderAskModal($openModal);
+            } else {
+                $('#wiki-ask-status').removeClass('hide').text(askState.error);
+            }
             $btn.prop('disabled', false);
         });
     });

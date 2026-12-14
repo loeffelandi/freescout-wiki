@@ -6,6 +6,21 @@ use Modules\Wiki\Knowledge\Fake\FakeHttpTransport;
 use Modules\Wiki\Support\InstanceSettings;
 use Modules\Wiki\Support\WikiAsk;
 
+if (!class_exists('Parsedown')) {
+    $candidates = [
+        dirname(__DIR__).'/vendor/erusev/parsedown/Parsedown.php',
+        '/www/html/overrides/erusev/parsedown/Parsedown.php',
+        '/www/html/vendor/erusev/parsedown/Parsedown.php',
+        dirname(__DIR__, 3).'/overrides/erusev/parsedown/Parsedown.php',
+    ];
+    foreach ($candidates as $path) {
+        if (is_readable($path)) {
+            require_once $path;
+            break;
+        }
+    }
+}
+
 expect(
     'prefill from body',
     WikiAsk::prefillQuestion('Betreff', "<p>Wie verlängere ich den Vertrag?</p>\n<p>--</p>\n<p>Signatur</p>") === 'Wie verlängere ich den Vertrag?'
@@ -19,6 +34,14 @@ expect(
 expect(
     'chat url keeps full path',
     WikiAsk::chatCompletionsUrl('https://api.openai.com/v1/chat/completions') === 'https://api.openai.com/v1/chat/completions'
+);
+expect(
+    'models url appends models',
+    WikiAsk::modelsUrl('https://api.openai.com/v1') === 'https://api.openai.com/v1/models'
+);
+expect(
+    'models url strips chat completions',
+    WikiAsk::modelsUrl('https://api.openai.com/v1/chat/completions') === 'https://api.openai.com/v1/models'
 );
 
 $http = new FakeHttpTransport();
@@ -58,10 +81,22 @@ $hits = [
         'url' => '/doc/doc-1',
     ],
 ];
-$ans = WikiAsk::completeAnswer($http2, 'https://api.example.com/v1', 'sk-test', 'gpt-test', 'Wie verlängern?', $hits);
+$ans = WikiAsk::completeAnswer($http2, 'https://api.example.com/v1', 'sk-test', 'gpt-test', 'Wie verlängern?', $hits, 'Antworte in Stichpunkten.');
 expect('answer ok', strpos($ans['answer'] ?? '', 'Antwort aus dem Wiki') === 0);
+$sentSystem = $http2->calls[0]['body']['messages'][0]['content'] ?? '';
+expect('custom system prompt forwarded', strpos($sentSystem, 'Antworte in Stichpunkten.') !== false);
+expect('grounding kept with custom prompt', strpos($sentSystem, 'Do not invent documents') !== false);
+expect('no duplicate bibliography instruction', strpos($sentSystem, 'Do not append a bibliography') !== false);
+
+$hits[0]['base_url'] = 'https://wiki.example.com';
 $sources = WikiAsk::sourceList($hits);
-expect('sources from hits', count($sources) === 1 && $sources[0]['id'] === 'doc-1' && $sources[0]['team_id'] === 7);
+expect(
+    'sources from hits',
+    count($sources) === 1
+    && $sources[0]['id'] === 'doc-1'
+    && $sources[0]['team_id'] === 7
+    && ($sources[0]['open_url'] ?? '') === 'https://wiki.example.com/doc/doc-1'
+);
 
 $empty = WikiAsk::answer('Frage', [], $http2, 'https://api.example.com/v1', 'sk-test', 'gpt-test');
 expect('empty hits says nothing found', !empty($empty['ok']) && !empty($empty['empty']) && ($empty['answer'] ?? '') !== '');
@@ -76,9 +111,12 @@ $failHttp->responses['chat/completions'] = [
 $fail = WikiAsk::rewriteQuery($failHttp, 'https://api.example.com/v1', 'sk-test', 'gpt-test', 'x');
 expect('endpoint failure surfaces', isset($fail['error']));
 
-$note = WikiAsk::noteHtml("Zeile eins\nZeile zwei", $sources);
+$note = WikiAsk::noteHtml("## Ergebnis\n\nZeile eins\n- **Punkt A**", $sources);
 expect('note is html note not reply marker', strpos($note, 'Zeile eins') !== false && strpos($note, '#wiki-doc/') !== false);
+expect('note formats markdown', strpos($note, '<h2>Ergebnis</h2>') !== false && strpos($note, '<strong>Punkt A</strong>') !== false);
+expect('answerHtml formats lists', strpos(WikiAsk::answerHtml("- Punkt 1\n- Punkt 2"), '<li>Punkt 1</li>') !== false);
 expect('note escapes raw html', strpos(WikiAsk::noteHtml('<script>x</script>', []), '<script>') === false);
+expect('default system prompt non-empty', InstanceSettings::defaultAiSystemPrompt() !== '');
 
 // Task 1.2: ask/search path must not reference FreeScout AiIntegration classes.
 $askPathFiles = [
@@ -97,6 +135,24 @@ expect('no AiIntegration module calls in ask path', $aiHits === 0);
 
 expect('ai endpoint https only', InstanceSettings::isValidAiEndpoint('https://api.openai.com/v1'));
 expect('ai endpoint http rejected', InstanceSettings::isValidAiEndpoint('http://api.openai.com/v1') === false);
+
+$modelsHttp = new FakeHttpTransport();
+$modelsHttp->responses['https://api.example.com/v1/models'] = [
+    'status' => 200,
+    'body' => [
+        'data' => [
+            ['id' => 'gpt-test'],
+            ['id' => 'models/gemini-flash'],
+            ['id' => 'gpt-test'],
+        ],
+    ],
+    'raw' => '',
+    'error' => null,
+];
+$listed = WikiAsk::listModels($modelsHttp, 'https://api.example.com/v1', 'sk-test');
+expect('list models ok', !empty($listed['ok']) && ($listed['models'] ?? []) === ['gemini-flash', 'gpt-test']);
+expect('list models used bearer', ($modelsHttp->calls[0]['authorization'] ?? '') === 'Bearer sk-test');
+expect('list models get', ($modelsHttp->calls[0]['method'] ?? '') === 'GET');
 
 if ($failed) {
     fwrite(STDERR, "$failed failed\n");

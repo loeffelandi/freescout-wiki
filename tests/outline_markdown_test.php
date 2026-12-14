@@ -8,6 +8,7 @@ use Modules\Wiki\Knowledge\Outline\OutlineRenderer;
 
 if (!class_exists('Parsedown')) {
     $candidates = [
+        dirname(__DIR__).'/vendor/erusev/parsedown/Parsedown.php',
         '/www/html/overrides/erusev/parsedown/Parsedown.php',
         '/www/html/vendor/erusev/parsedown/Parsedown.php',
         dirname(__DIR__, 3).'/overrides/erusev/parsedown/Parsedown.php',

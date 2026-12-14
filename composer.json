@@ -2,6 +2,9 @@
     "name": "freescout/wiki",
     "description": "Connect open-source knowledge bases to FreeScout teams.",
     "license": "MIT",
+    "require-dev": {
+        "erusev/parsedown": "^1.7"
+    },
     "authors": [
         {
             "name": "NeptunedGmbH"

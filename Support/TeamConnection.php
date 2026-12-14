@@ -50,6 +50,10 @@ class TeamConnection
         $mode = isset($meta['draft_mode']) ? (string) $meta['draft_mode'] : '';
         $placeType = isset($meta['draft_place_type']) ? (string) $meta['draft_place_type'] : '';
         $placeId = isset($meta['draft_place_id']) ? (string) $meta['draft_place_id'] : '';
+        $publishPolicy = isset($meta['draft_publish_policy']) ? (string) $meta['draft_publish_policy'] : '';
+        if (!InstanceSettings::isValidDraftPolicy($publishPolicy)) {
+            $publishPolicy = InstanceSettings::draftPublishPolicy((string) $config['type']);
+        }
 
         return [
             'provider_config_id' => $configId !== '' ? $configId : (string) $config['id'],
@@ -59,6 +63,7 @@ class TeamConnection
             'draft_mode' => DraftPlacement::isValidMode($mode) ? $mode : '',
             'draft_place_type' => $placeType,
             'draft_place_id' => $placeId,
+            'draft_publish_policy' => $publishPolicy,
             'settings_rev' => isset($meta['settings_rev']) ? (string) $meta['settings_rev'] : '',
         ];
     }
@@ -101,11 +106,18 @@ class TeamConnection
         $placeIdIn = array_key_exists('draft_place_id', $data)
             ? (string) $data['draft_place_id']
             : ($existing ? (string) $existing['draft_place_id'] : '');
+        $policyIn = array_key_exists('draft_publish_policy', $data)
+            ? (string) $data['draft_publish_policy']
+            : ($existing ? (string) $existing['draft_publish_policy'] : '');
+        if (!InstanceSettings::isValidDraftPolicy($policyIn)) {
+            $policyIn = InstanceSettings::DRAFT_POLICY_CHOICE;
+        }
 
         $draftMeta = [
             'draft_mode' => '',
             'draft_place_type' => '',
             'draft_place_id' => '',
+            'draft_publish_policy' => $policyIn,
         ];
         if (trim($modeIn) !== '') {
             $normalized = DraftPlacement::normalize($modeIn, $placeTypeIn, $placeIdIn);
@@ -116,6 +128,7 @@ class TeamConnection
                 'draft_mode' => $normalized['mode'],
                 'draft_place_type' => $normalized['place_type'],
                 'draft_place_id' => $normalized['place_id'],
+                'draft_publish_policy' => $policyIn,
             ];
         }
 
@@ -126,6 +139,25 @@ class TeamConnection
             'settings_rev' => (string) microtime(true),
         ], $draftMeta));
         $team->save();
+
+        return true;
+    }
+
+    /**
+     * Remove wiki connection meta from a team.
+     *
+     * @param \App\User $team
+     * @return bool
+     */
+    public static function clear($team)
+    {
+        if (!$team || !method_exists($team, 'setMeta')) {
+            return false;
+        }
+        $team->setMeta(self::META_KEY, []);
+        if (method_exists($team, 'save')) {
+            $team->save();
+        }
 
         return true;
     }
@@ -150,6 +182,7 @@ class TeamConnection
             'draft_mode' => isset($connection['draft_mode']) ? (string) $connection['draft_mode'] : '',
             'draft_place_type' => isset($connection['draft_place_type']) ? (string) $connection['draft_place_type'] : '',
             'draft_place_id' => isset($connection['draft_place_id']) ? (string) $connection['draft_place_id'] : '',
+            'draft_publish_policy' => isset($connection['draft_publish_policy']) ? (string) $connection['draft_publish_policy'] : '',
         ];
     }
 

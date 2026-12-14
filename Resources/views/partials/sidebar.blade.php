@@ -26,6 +26,12 @@
      data-ask-submit-label="{{ __('Ask') }}"
      data-ask-note-label="{{ __('Add answer as note') }}"
      data-ask-error-label="{{ __('Could not reach the AI endpoint.') }}"
+     data-ask-search-tab-label="{{ __('Search') }}"
+     data-ask-loading-label="{{ __('Searching wiki and generating answer…') }}"
+     data-ask-sources-label="{{ __('Sources') }}"
+     data-ask-search-query-label="{{ __('Search terms') }}"
+     data-ask-placeholder-label="{{ __('Ask a question about the wiki…') }}"
+     data-ask-empty-hint-label="{{ __('Ask a question above to search the wiki and get a formatted answer with sources.') }}"
      data-drafts='@json($panel['drafts'] ?? [])'
      data-shares-sent='@json($panel['shares_sent'] ?? [])'
      data-share-label="{{ __('Share with customer') }}"
@@ -99,18 +105,17 @@
         @if (!empty($panel['ask_enabled']))
             <div class="wiki-ask margin-bottom" id="wiki-ask">
                 <label class="text-help text-uppercase small" for="wiki-ask-input">{{ __('Ask wiki') }}</label>
-                <textarea class="form-control input-sm wiki-ask-input" id="wiki-ask-input" rows="3">{{ $panel['ask_prefill'] ?? '' }}</textarea>
+                <textarea class="form-control input-sm wiki-ask-input" id="wiki-ask-input" rows="3" placeholder="{{ __('Ask a question about the wiki…') }}">{{ $panel['ask_prefill'] ?? '' }}</textarea>
                 <div class="wiki-ask-actions margin-top">
                     <button type="button" class="btn btn-default btn-sm wiki-ask-submit" id="wiki-ask-submit">
                         <i class="glyphicon glyphicon-comment" aria-hidden="true"></i>
                         {{ __('Ask') }}
                     </button>
-                    <button type="button" class="btn btn-link btn-sm wiki-ask-note hide" id="wiki-ask-note">
-                        {{ __('Add answer as note') }}
+                    <button type="button" class="btn btn-link btn-sm wiki-ask-open-last hide" id="wiki-ask-open-last">
+                        {{ __('Show answer') }}
                     </button>
                 </div>
                 <p class="wiki-ask-status text-danger small hide" id="wiki-ask-status"></p>
-                <div class="wiki-ask-answer hide" id="wiki-ask-answer"></div>
             </div>
         @endif
 

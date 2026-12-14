@@ -25,6 +25,31 @@ Route::group([
         'laroute' => true,
     ])->name('wiki.test');
 
+    Route::post('/wiki/ai/models', [
+        'uses' => 'WikiAiController@models',
+        'laroute' => true,
+    ])->name('wiki.ai.models');
+
+    Route::post('/wiki/settings/provider-delete', [
+        'uses' => 'WikiSettingsAjaxController@deleteProvider',
+        'laroute' => true,
+    ])->name('wiki.settings.provider_delete');
+
+    Route::post('/wiki/settings/team-save', [
+        'uses' => 'WikiSettingsAjaxController@saveTeam',
+        'laroute' => true,
+    ])->name('wiki.settings.team_save');
+
+    Route::post('/wiki/settings/team-detach', [
+        'uses' => 'WikiSettingsAjaxController@detachTeam',
+        'laroute' => true,
+    ])->name('wiki.settings.team_detach');
+
+    Route::post('/wiki/settings/attachable-teams', [
+        'uses' => 'WikiSettingsAjaxController@attachableTeams',
+        'laroute' => true,
+    ])->name('wiki.settings.attachable_teams');
+
     Route::post('/wiki/ticket/panel', [
         'uses' => 'WikiTicketController@panel',
         'laroute' => true,

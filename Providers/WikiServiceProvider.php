@@ -130,18 +130,23 @@ class WikiServiceProvider extends ServiceProvider
             return $sections;
         }, 40);
 
-        \Eventy::addFilter('settings.section_settings', function ($settings, $section) {
-            if ($section !== 'wiki') {
-                return $settings;
-            }
+        $wikiSettingsView = function () {
+            $settings = [];
             $registry = app(ProviderRegistry::class);
             $configs = [];
             foreach (ProviderConfigs::all() as $row) {
+                $teams = ProviderConfigs::teamsForConfig($row['id']);
                 $configs[] = array_merge($row, [
-                    'team_count' => ProviderConfigs::countTeamReferences($row['id']),
+                    'team_count' => count($teams),
+                    'teams' => $teams,
                 ]);
             }
             $settings['wiki.provider_configs'] = $configs;
+            $settings['wiki.provider_delete_url'] = route('wiki.settings.provider_delete');
+            $settings['wiki.team_save_url'] = route('wiki.settings.team_save');
+            $settings['wiki.team_detach_url'] = route('wiki.settings.team_detach');
+            $settings['wiki.attachable_teams_url'] = route('wiki.settings.attachable_teams');
+            $settings['wiki.test_url'] = route('wiki.test');
             $typeChoices = [];
             foreach ($registry->all() as $provider) {
                 $id = $provider->id();
@@ -157,8 +162,14 @@ class WikiServiceProvider extends ServiceProvider
             $settings['wiki.provider_types'] = $typeChoices;
             $settings['wiki.ai_endpoint'] = InstanceSettings::aiEndpoint();
             $settings['wiki.ai_model'] = InstanceSettings::aiModel();
+            $settings['wiki.ai_provider'] = InstanceSettings::aiProvider();
+            $settings['wiki.ai_models'] = InstanceSettings::aiModels();
+            $settings['wiki.ai_providers'] = InstanceSettings::aiProviderPresets();
             $settings['wiki.ai_api_key'] = '';
             $settings['wiki.ai_has_key'] = InstanceSettings::aiApiKey() !== '';
+            $settings['wiki.ai_models_url'] = route('wiki.ai.models');
+            $settings['wiki.ai_default_system_prompt'] = InstanceSettings::defaultAiSystemPrompt();
+            $settings['wiki.ai_system_prompt'] = InstanceSettings::effectiveAiSystemPrompt();
             $providers = [];
             foreach ($registry->all() as $provider) {
                 $id = $provider->id();
@@ -179,9 +190,26 @@ class WikiServiceProvider extends ServiceProvider
             $settings['wiki.draft_providers'] = $providers;
 
             return $settings;
+        };
+
+        // Only real options belong here. FreeScout saves every key from this
+        // list and deletes any key missing from the POST, which wiped provider
+        // configs, the sealed AI key, and the cached model list.
+        \Eventy::addFilter('settings.section_settings', function ($settings, $section) use ($wikiSettingsView) {
+            if ($section !== 'wiki') {
+                return $settings;
+            }
+            $view = $wikiSettingsView();
+
+            return [
+                'wiki.ai_endpoint' => $view['wiki.ai_endpoint'],
+                'wiki.ai_model' => $view['wiki.ai_model'],
+                'wiki.ai_provider' => $view['wiki.ai_provider'],
+                'wiki.ai_system_prompt' => InstanceSettings::aiSystemPrompt(),
+            ];
         }, 20, 2);
 
-        \Eventy::addFilter('settings.section_params', function ($params, $section) {
+        \Eventy::addFilter('settings.section_params', function ($params, $section) use ($wikiSettingsView) {
             if ($section !== 'wiki') {
                 return $params;
             }
@@ -189,12 +217,12 @@ class WikiServiceProvider extends ServiceProvider
             return [
                 'settings' => [
                     'wiki.ai_endpoint' => [],
-                    'wiki.ai_api_key' => [],
                     'wiki.ai_model' => [],
-                    'wiki.draft_publish_policies' => [],
-                    'wiki.provider_configs' => [],
-                    'wiki.provider_config_new' => [],
-                    'wiki.provider_configs_delete' => [],
+                    'wiki.ai_provider' => [],
+                    'wiki.ai_system_prompt' => [],
+                ],
+                'template_vars' => [
+                    'wikiView' => $wikiSettingsView(),
                 ],
                 'validator_rules' => [
                     'settings.wiki.ai_endpoint' => ['nullable', function ($attribute, $value, $fail) {
@@ -203,6 +231,7 @@ class WikiServiceProvider extends ServiceProvider
                             $fail(__('AI endpoint must be an https URL with a host.'));
                         }
                     }],
+                    'settings.wiki.ai_system_prompt' => ['nullable', 'max:'.InstanceSettings::MAX_AI_SYSTEM_PROMPT],
                 ],
             ];
         }, 20, 2);
@@ -292,7 +321,8 @@ class WikiServiceProvider extends ServiceProvider
             }
 
             if (isset($incoming['wiki.draft_publish_policies']) && is_array($incoming['wiki.draft_publish_policies'])) {
-                $toSave = [];
+                // Merge so types without a named-provider card keep their saved policy.
+                $toSave = InstanceSettings::draftPublishPolicies();
                 foreach ($incoming['wiki.draft_publish_policies'] as $providerId => $policy) {
                     $provider = $registry->get((string) $providerId);
                     if ($provider && method_exists($provider, 'supportsUnpublishedDraft') && !$provider->supportsUnpublishedDraft()) {
@@ -305,12 +335,20 @@ class WikiServiceProvider extends ServiceProvider
             }
             $endpoint = isset($incoming['wiki.ai_endpoint']) ? trim((string) $incoming['wiki.ai_endpoint']) : '';
             $model = isset($incoming['wiki.ai_model']) ? trim((string) $incoming['wiki.ai_model']) : '';
+            if (is_array($model)) {
+                $model = trim((string) reset($model));
+            }
+            $provider = isset($incoming['wiki.ai_provider']) ? trim((string) $incoming['wiki.ai_provider']) : '';
             $apiKey = isset($incoming['wiki.ai_api_key']) ? trim((string) $incoming['wiki.ai_api_key']) : '';
             if ($apiKey === '********') {
                 $apiKey = '';
             }
 
-            $saved = InstanceSettings::saveAi($endpoint, $apiKey, $model);
+            if (array_key_exists('wiki.ai_system_prompt', $incoming)) {
+                $incoming['wiki.ai_system_prompt'] = InstanceSettings::saveAiSystemPrompt($incoming['wiki.ai_system_prompt']);
+            }
+
+            $saved = InstanceSettings::saveAi($endpoint, $apiKey, $model, $provider);
             if ($saved !== true) {
                 $messages = [
                     'invalid_ai_endpoint' => __('AI endpoint must be an https URL with a host.'),
@@ -320,11 +358,11 @@ class WikiServiceProvider extends ServiceProvider
                 $request->session()->flash('flash_error', $messages[$saved] ?? __('Could not save AI settings.'));
             }
 
-            // Persist sealed key, policies, and provider configs ourselves.
+            // The API key is sealed above. Drop it so FreeScout does not store
+            // the plaintext. Endpoint, model and provider stay in the request:
+            // they are the only wiki keys FreeScout itself is allowed to save.
             unset(
                 $incoming['wiki.ai_api_key'],
-                $incoming['wiki.ai_endpoint'],
-                $incoming['wiki.ai_model'],
                 $incoming['wiki.draft_publish_policies'],
                 $incoming['wiki.provider_configs'],
                 $incoming['wiki.provider_config_new'],
@@ -344,25 +382,5 @@ class WikiServiceProvider extends ServiceProvider
             return 'wiki::settings';
         }, 20, 2);
 
-        \Eventy::addFilter('menu.selected', function ($menu) {
-            if (\Route::is('wiki.teams') || \Route::is('wiki.teams.edit') || \Route::is('wiki.teams.save')) {
-                $menu['manage']['wiki'] = true;
-            }
-
-            return $menu;
-        });
-
-        \Eventy::addAction('menu.manage.after_mailboxes', function () {
-            if (!auth()->user() || !auth()->user()->isAdmin()) {
-                return;
-            }
-            ?>
-            <li <?php echo \App\Misc\Helper::menuSelectedHtml('wiki'); ?>>
-                <a href="<?php echo e(route('wiki.teams')); ?>">
-                    <?php echo e(__('Wiki teams')); ?>
-                </a>
-            </li>
-            <?php
-        });
     }
 }

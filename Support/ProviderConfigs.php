@@ -205,23 +205,77 @@ class ProviderConfigs
      */
     public static function countTeamReferences($id)
     {
+        return count(self::teamsForConfig($id));
+    }
+
+    /**
+     * Teams bound to a named provider config (no API keys).
+     *
+     * @param string $id
+     * @return array<int, array{id:int,name:string,has_key:bool,draft_mode:string,draft_place_type:string,draft_place_id:string}>
+     */
+    public static function teamsForConfig($id)
+    {
         $id = trim((string) $id);
         if ($id === '' || !class_exists('\Team') || !method_exists('\Team', 'getTeams')) {
-            return 0;
+            return [];
         }
-        $n = 0;
+        $out = [];
         foreach (\Team::getTeams() as $team) {
             $meta = method_exists($team, 'getMeta') ? $team->getMeta(TeamConnection::META_KEY) : null;
             if (!is_array($meta)) {
                 continue;
             }
             $cid = isset($meta['provider_config_id']) ? (string) $meta['provider_config_id'] : '';
-            if ($cid === $id) {
-                $n++;
+            if ($cid !== $id) {
+                continue;
             }
+            $connection = TeamConnection::get($team);
+            $public = TeamConnection::publicView($connection);
+            $out[] = [
+                'id' => (int) $team->id,
+                'name' => (string) $team->first_name,
+                'has_key' => $public ? !empty($public['has_key']) : false,
+                'draft_mode' => $public ? (string) $public['draft_mode'] : '',
+                'draft_place_type' => $public ? (string) $public['draft_place_type'] : '',
+                'draft_place_id' => $public ? (string) $public['draft_place_id'] : '',
+                'draft_publish_policy' => $public ? (string) $public['draft_publish_policy'] : '',
+            ];
         }
 
-        return $n;
+        return $out;
+    }
+
+    /**
+     * FreeScout teams available to attach (not already on this config).
+     *
+     * @param string $configId
+     * @return array<int, array{id:int,name:string,bound_config_id:string}>
+     */
+    public static function attachableTeams($configId = '')
+    {
+        $configId = trim((string) $configId);
+        if (!class_exists('\Team') || !method_exists('\Team', 'getTeams')) {
+            return [];
+        }
+        $out = [];
+        foreach (\Team::getTeams() as $team) {
+            $meta = method_exists($team, 'getMeta') ? $team->getMeta(TeamConnection::META_KEY) : null;
+            $bound = '';
+            if (is_array($meta) && !empty($meta['provider_config_id'])) {
+                $bound = (string) $meta['provider_config_id'];
+            }
+            if ($configId !== '' && $bound === $configId) {
+                continue;
+            }
+            $out[] = [
+                'id' => (int) $team->id,
+                'name' => (string) $team->first_name,
+                'bound_config_id' => $bound,
+            ];
+        }
+
+        return $out;
     }
 
     /**
@@ -248,7 +302,9 @@ class ProviderConfigs
 
         /** @var array<string, string> type => config id */
         $byType = [];
+        $knownIds = [];
         foreach (self::all() as $row) {
+            $knownIds[$row['id']] = true;
             if (!isset($byType[$row['type']])) {
                 $byType[$row['type']] = $row['id'];
             }
@@ -307,7 +363,8 @@ class ProviderConfigs
             if (!is_array($meta)) {
                 continue;
             }
-            if (!empty($meta['provider_config_id'])) {
+            $existingId = isset($meta['provider_config_id']) ? trim((string) $meta['provider_config_id']) : '';
+            if ($existingId !== '' && isset($knownIds[$existingId])) {
                 continue;
             }
             $type = isset($meta['provider']) ? strtolower(trim((string) $meta['provider'])) : '';

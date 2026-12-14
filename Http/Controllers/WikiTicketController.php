@@ -316,7 +316,7 @@ class WikiTicketController extends Controller
         }
 
         $provider = $resolved['provider'];
-        $publishPolicy = InstanceSettings::draftPublishPolicy($resolved['connection']['provider'], $provider);
+        $publishPolicy = InstanceSettings::teamDraftPublishPolicy($resolved['connection'], $provider);
         $editorSpec = method_exists($provider, 'draftEditorSpec') ? $provider->draftEditorSpec() : [
             'flavor' => 'gfm',
             'content_format' => 'markdown',
@@ -450,16 +450,27 @@ class WikiTicketController extends Controller
         $hits = isset($search['hits']) && is_array($search['hits']) ? $search['hits'] : [];
 
         if (!$hits) {
+            $emptyMsg = WikiAsk::nothingFoundMessage();
+
             return response()->json(TeamAccess::scrubSecrets(array_merge([
                 'status' => 'success',
-                'answer' => WikiAsk::nothingFoundMessage(),
+                'answer' => $emptyMsg,
+                'answer_html' => WikiAsk::answerHtml($emptyMsg),
                 'sources' => [],
                 'empty' => true,
                 'search_query' => $searchQuery,
             ], $search)));
         }
 
-        $completion = WikiAsk::completeAnswer($http, $endpoint, $apiKey, $model, $question, $hits);
+        $completion = WikiAsk::completeAnswer(
+            $http,
+            $endpoint,
+            $apiKey,
+            $model,
+            $question,
+            $hits,
+            InstanceSettings::effectiveAiSystemPrompt()
+        );
         if (isset($completion['error'])) {
             return response()->json(TeamAccess::scrubSecrets(array_merge([
                 'status' => 'error',
@@ -469,9 +480,12 @@ class WikiTicketController extends Controller
             ], $search)));
         }
 
+        $answerText = (string) $completion['answer'];
+
         return response()->json(TeamAccess::scrubSecrets(array_merge([
             'status' => 'success',
-            'answer' => (string) $completion['answer'],
+            'answer' => $answerText,
+            'answer_html' => WikiAsk::answerHtml($answerText),
             'sources' => WikiAsk::sourceList($hits),
             'empty' => false,
             'search_query' => $searchQuery,

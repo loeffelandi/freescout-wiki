@@ -1,137 +1,771 @@
+@php
+    if (isset($wikiView) && is_array($wikiView)) {
+        $settings = array_merge(is_array($settings) ? $settings : [], $wikiView);
+    }
+    $configs = $settings['wiki.provider_configs'] ?? [];
+    $typeChoices = $settings['wiki.provider_types'] ?? [];
+    $draftProviders = $settings['wiki.draft_providers'] ?? [];
+    $draftMeta = [];
+    foreach ($draftProviders as $pId => $pInfo) {
+        $draftMeta[$pId] = [
+            'supports_draft' => !empty($pInfo['supports_draft']),
+            'policy' => (string) ($pInfo['policy'] ?? 'choice'),
+        ];
+    }
+@endphp
 <div class="container-fluid">
     <div class="row">
         <div class="col-xs-12">
             <form id="wiki-settings-form" class="form-horizontal margin-top" method="POST" action="{{ route('settings', ['section' => 'wiki']) }}">
                 {{ csrf_field() }}
 
-                <h4 class="margin-top">{{ __('Knowledge providers') }}</h4>
-                <p class="text-help">{{ __('Named entries with type and HTTPS base URL. Teams pick an entry and keep their own API key.') }}</p>
+                <h4>{{ __('Knowledge providers') }}</h4>
+                <p class="text-help">{{ __('Named entries with type and HTTPS base URL. Attach FreeScout teams here; each team keeps its own API key.') }}</p>
 
-                @php
-                    $configs = $settings['wiki.provider_configs'] ?? [];
-                    $typeChoices = $settings['wiki.provider_types'] ?? [];
-                @endphp
+                <div id="wiki-provider-list"
+                     data-draft-meta='@json($draftMeta)'
+                     data-delete-url="{{ $settings['wiki.provider_delete_url'] ?? '' }}"
+                     data-team-save-url="{{ $settings['wiki.team_save_url'] ?? '' }}"
+                     data-team-detach-url="{{ $settings['wiki.team_detach_url'] ?? '' }}"
+                     data-attachable-url="{{ $settings['wiki.attachable_teams_url'] ?? '' }}"
+                     data-test-url="{{ $settings['wiki.test_url'] ?? '' }}"
+                     data-confirm-delete="{{ __('Delete this knowledge provider?') }}"
+                     data-confirm-detach="{{ __('Remove this team from the provider?') }}"
+                     data-delete-label="{{ __('Delete') }}"
+                     data-remove-label="{{ __('Remove') }}"
+                     data-cancel-label="{{ __('Cancel') }}"
+                     data-save-label="{{ __('Save') }}"
+                     data-add-team-title="{{ __('Add team') }}"
+                     data-edit-team-title="{{ __('Edit team') }}"
+                     data-key-set-label="{{ __('Set') }}"
+                     data-key-missing-label="{{ __('Missing') }}">
+                    @forelse ($configs as $cfg)
+                        @php
+                            $type = (string) ($cfg['type'] ?? '');
+                            $cfgTeams = $cfg['teams'] ?? [];
+                        @endphp
+                        <div class="panel panel-default wiki-provider-card" data-config-id="{{ $cfg['id'] }}" data-config-label="{{ $cfg['label'] }}">
+                            <div class="panel-body">
+                                <input type="hidden" name="settings[wiki.provider_configs][{{ $cfg['id'] }}][id]" value="{{ $cfg['id'] }}">
 
-                @if (count($configs))
-                    <table class="table table-condensed">
-                        <thead>
-                            <tr>
-                                <th>{{ __('Name') }}</th>
-                                <th>{{ __('Type') }}</th>
-                                <th>{{ __('Base URL') }}</th>
-                                <th>{{ __('Teams') }}</th>
-                                <th>{{ __('Delete') }}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            @foreach ($configs as $cfg)
-                                <tr>
-                                    <td>
-                                        <input type="text" class="form-control input-sm" name="settings[wiki.provider_configs][{{ $cfg['id'] }}][label]" value="{{ $cfg['label'] }}" required>
-                                        <input type="hidden" name="settings[wiki.provider_configs][{{ $cfg['id'] }}][id]" value="{{ $cfg['id'] }}">
-                                    </td>
-                                    <td>
-                                        <select class="form-control input-sm" name="settings[wiki.provider_configs][{{ $cfg['id'] }}][type]" required>
+                                <div class="form-group">
+                                    <label class="col-sm-2 control-label">{{ __('Display name') }}</label>
+                                    <div class="col-sm-6">
+                                        <input type="text" class="form-control" name="settings[wiki.provider_configs][{{ $cfg['id'] }}][label]" value="{{ $cfg['label'] }}" required>
+                                    </div>
+                                </div>
+
+                                <div class="form-group">
+                                    <label class="col-sm-2 control-label">{{ __('Type') }}</label>
+                                    <div class="col-sm-6">
+                                        <select class="form-control wiki-provider-type" name="settings[wiki.provider_configs][{{ $cfg['id'] }}][type]" required>
                                             @foreach ($typeChoices as $typeId => $typeLabel)
-                                                <option value="{{ $typeId }}" @if (($cfg['type'] ?? '') === $typeId) selected @endif>{{ $typeLabel }}</option>
+                                                <option value="{{ $typeId }}" @if ($type === $typeId) selected @endif>{{ $typeLabel }}</option>
                                             @endforeach
                                         </select>
-                                    </td>
-                                    <td>
-                                        <input type="url" class="form-control input-sm" name="settings[wiki.provider_configs][{{ $cfg['id'] }}][base_url]" value="{{ $cfg['base_url'] }}" placeholder="https://knowledge.example.com" required>
-                                    </td>
-                                    <td class="text-muted">{{ (int) ($cfg['team_count'] ?? 0) }}</td>
-                                    <td>
-                                        <label class="checkbox-inline">
-                                            <input type="checkbox" name="settings[wiki.provider_configs_delete][]" value="{{ $cfg['id'] }}">
-                                            {{ __('Delete') }}
-                                        </label>
-                                    </td>
-                                </tr>
-                            @endforeach
-                        </tbody>
-                    </table>
-                @else
-                    <p class="text-help">{{ __('No provider entries yet. Add one below.') }}</p>
-                @endif
+                                    </div>
+                                </div>
 
-                <div class="well well-sm">
-                    <p class="text-help margin-bottom"><strong>{{ __('Add provider') }}</strong></p>
-                    <div class="row">
-                        <div class="col-sm-3">
-                            <input type="text" class="form-control" name="settings[wiki.provider_config_new][label]" value="" placeholder="{{ __('Display name') }}">
-                        </div>
-                        <div class="col-sm-3">
-                            <select class="form-control" name="settings[wiki.provider_config_new][type]">
-                                <option value="">{{ __('Type') }}</option>
-                                @foreach ($typeChoices as $typeId => $typeLabel)
-                                    <option value="{{ $typeId }}">{{ $typeLabel }}</option>
-                                @endforeach
-                            </select>
-                        </div>
-                        <div class="col-sm-4">
-                            <input type="url" class="form-control" name="settings[wiki.provider_config_new][base_url]" value="" placeholder="https://knowledge.example.com">
-                        </div>
-                    </div>
-                </div>
+                                <div class="form-group">
+                                    <label class="col-sm-2 control-label">{{ __('Base URL') }}</label>
+                                    <div class="col-sm-6">
+                                        <input type="url" class="form-control" name="settings[wiki.provider_configs][{{ $cfg['id'] }}][base_url]" value="{{ $cfg['base_url'] }}" placeholder="https://knowledge.example.com" required>
+                                    </div>
+                                </div>
 
-                @if (!empty($settings['wiki.draft_providers']))
-                    <hr>
-                    <h4 class="margin-top">{{ __('New documents from tickets') }}</h4>
-                    <p class="text-help">{{ __('Choose per provider whether documents created from a ticket are saved as unpublished drafts, published immediately, or chosen by the agent.') }}</p>
-                    @foreach ($settings['wiki.draft_providers'] as $pId => $pInfo)
-                        <div class="form-group">
-                            <label class="col-sm-2 control-label">{{ $pInfo['label'] }}</label>
-                            <div class="col-sm-6">
-                                @if (!empty($pInfo['supports_draft']))
-                                    <select class="form-control" name="settings[wiki.draft_publish_policies][{{ $pId }}]">
-                                        <option value="publish" {{ ($pInfo['policy'] ?? '') === 'publish' ? 'selected' : '' }}>{{ __('Publish immediately') }}</option>
-                                        <option value="draft" {{ ($pInfo['policy'] ?? '') === 'draft' ? 'selected' : '' }}>{{ __('Always save as draft') }}</option>
-                                        <option value="choice" {{ ($pInfo['policy'] ?? 'choice') === 'choice' ? 'selected' : '' }}>{{ __('Let agent choose (draft or publish)') }}</option>
-                                    </select>
-                                @else
-                                    <input type="hidden" name="settings[wiki.draft_publish_policies][{{ $pId }}]" value="publish">
-                                    <p class="form-control-static text-help">{{ __('Publish immediately (this provider does not support unpublished drafts via API).') }}</p>
-                                @endif
+                                <div class="form-group">
+                                    <label class="col-sm-2 control-label">{{ __('Teams') }}</label>
+                                    <div class="col-sm-6">
+                                        <ul class="list-unstyled wiki-provider-teams margin-bottom-10" style="margin-bottom:10px;">
+                                            @forelse ($cfgTeams as $teamRow)
+                                                <li class="wiki-provider-team" data-team-id="{{ $teamRow['id'] }}"
+                                                    data-draft-mode="{{ $teamRow['draft_mode'] ?? '' }}"
+                                                    data-draft-place-type="{{ $teamRow['draft_place_type'] ?? '' }}"
+                                                    data-draft-place-id="{{ $teamRow['draft_place_id'] ?? '' }}"
+                                                    data-draft-publish-policy="{{ $teamRow['draft_publish_policy'] ?? 'choice' }}"
+                                                    data-has-key="{{ !empty($teamRow['has_key']) ? '1' : '0' }}">
+                                                    <a href="#" class="wiki-edit-team">{{ $teamRow['name'] }}</a>
+                                                    <span class="text-muted">· {{ !empty($teamRow['has_key']) ? __('Key set') : __('Key missing') }}</span>
+                                                    <button type="button" class="btn btn-link btn-xs wiki-detach-team" title="{{ __('Remove') }}">&times;</button>
+                                                </li>
+                                            @empty
+                                                <li class="text-muted wiki-provider-teams-empty">{{ __('No teams attached yet.') }}</li>
+                                            @endforelse
+                                        </ul>
+                                        <button type="button" class="btn btn-default btn-sm wiki-add-team">{{ __('Add team') }}</button>
+                                        <button type="button" class="btn btn-link btn-sm text-danger wiki-delete-provider pull-right">{{ __('Delete provider') }}</button>
+                                    </div>
+                                </div>
                             </div>
                         </div>
-                    @endforeach
-                @endif
+                    @empty
+                        <p class="text-help">{{ __('No provider entries yet. Add one below.') }}</p>
+                    @endforelse
+                </div>
+
+                <div class="panel panel-default" id="wiki-provider-add">
+                    <div class="panel-heading">{{ __('Add provider') }}</div>
+                    <div class="panel-body">
+                        <div class="form-group">
+                            <label class="col-sm-2 control-label">{{ __('Display name') }}</label>
+                            <div class="col-sm-6">
+                                <input type="text" class="form-control" name="settings[wiki.provider_config_new][label]" value="" placeholder="{{ __('e.g. Outline production') }}">
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label class="col-sm-2 control-label">{{ __('Type') }}</label>
+                            <div class="col-sm-6">
+                                <select class="form-control wiki-provider-type" name="settings[wiki.provider_config_new][type]" id="wiki-provider-new-type">
+                                    <option value="">{{ __('Select…') }}</option>
+                                    @foreach ($typeChoices as $typeId => $typeLabel)
+                                        <option value="{{ $typeId }}">{{ $typeLabel }}</option>
+                                    @endforeach
+                                </select>
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label class="col-sm-2 control-label">{{ __('Base URL') }}</label>
+                            <div class="col-sm-6">
+                                <input type="url" class="form-control" name="settings[wiki.provider_config_new][base_url]" value="" placeholder="https://knowledge.example.com">
+                            </div>
+                        </div>
+                    </div>
+                </div>
 
                 <hr>
-                <h4 class="margin-top">{{ __('Wiki ask (optional)') }}</h4>
+                <h4 class="margin-top">{{ __('Wiki ask') }}</h4>
                 <p class="text-help">{{ __('Without an endpoint the sidebar stays fulltext search only. This module never calls FreeScout AI Integration.') }}</p>
 
+                @php
+                    $aiEndpoint = (string) ($settings['wiki.ai_endpoint'] ?? '');
+                    $aiModel = (string) ($settings['wiki.ai_model'] ?? '');
+                    $aiProvider = (string) ($settings['wiki.ai_provider'] ?? 'custom');
+                    $aiModels = $settings['wiki.ai_models'] ?? [];
+                    $aiProviders = $settings['wiki.ai_providers'] ?? [];
+                    $aiDefaultSystemPrompt = (string) ($settings['wiki.ai_default_system_prompt'] ?? '');
+                    $aiSystemPrompt = (string) ($settings['wiki.ai_system_prompt'] ?? $aiDefaultSystemPrompt);
+                    $aiActive = $aiEndpoint !== '';
+                    $aiDefaultBase = '';
+                    if (isset($aiProviders[$aiProvider]['base_url'])) {
+                        $aiDefaultBase = (string) $aiProviders[$aiProvider]['base_url'];
+                    }
+                @endphp
+
                 <div class="form-group">
-                    <label class="col-sm-2 control-label">{{ __('AI endpoint') }}</label>
+                    <label class="col-sm-2 control-label">{{ __('Status') }}</label>
                     <div class="col-sm-6">
-                        <input type="url" class="form-control" name="settings[wiki.ai_endpoint]" value="{{ $settings['wiki.ai_endpoint'] ?? '' }}" placeholder="https://api.openai.com/v1" autocomplete="off">
-                        <p class="help-block">{{ __('OpenAI-compatible HTTPS base URL. Leave empty to hide the ask field.') }}</p>
+                        <label class="control-label">
+                            @if ($aiActive)
+                                <strong class="text-success"><i class="glyphicon glyphicon-ok"></i> {{ __('Active') }}</strong>
+                            @else
+                                <strong class="text-warning">{{ __('Inactive') }}</strong>
+                            @endif
+                        </label>
                     </div>
                 </div>
 
                 <div class="form-group">
-                    <label class="col-sm-2 control-label">{{ __('AI API key') }}</label>
+                    <label for="wiki_ai_provider" class="col-sm-2 control-label">{{ __('AI Provider') }}</label>
                     <div class="col-sm-6">
-                        <input type="password" class="form-control" name="settings[wiki.ai_api_key]" value="" autocomplete="new-password" placeholder="{{ !empty($settings['wiki.ai_has_key']) ? '********' : '' }}">
-                        <p class="help-block">{{ __('Leave blank to keep the current key.') }}</p>
+                        <select id="wiki_ai_provider" class="form-control input-sized-lg" name="settings[wiki.ai_provider]">
+                            @foreach ($aiProviders as $providerId => $provider)
+                                <option value="{{ $providerId }}"
+                                    data-wiki-base-url="{{ $provider['base_url'] ?? '' }}"
+                                    @if ($aiProvider === $providerId) selected @endif>{{ $provider['name'] ?? $providerId }}</option>
+                            @endforeach
+                        </select>
                     </div>
                 </div>
 
                 <div class="form-group">
-                    <label class="col-sm-2 control-label">{{ __('AI model') }}</label>
+                    <label for="wiki_ai_api_key" class="col-sm-2 control-label">{{ __('API Key') }}</label>
                     <div class="col-sm-6">
-                        <input type="text" class="form-control" name="settings[wiki.ai_model]" value="{{ $settings['wiki.ai_model'] ?? '' }}" placeholder="gpt-4o-mini" autocomplete="off">
+                        <input id="wiki_ai_api_key" type="password" class="form-control input-sized-lg" name="settings[wiki.ai_api_key]" value="" autocomplete="new-password" placeholder="{{ !empty($settings['wiki.ai_has_key']) ? '********' : '' }}">
+                        <p class="form-help">{{ __('Leave blank to keep the current key.') }}</p>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label for="wiki_ai_endpoint" class="col-sm-2 control-label">{{ __('Base URL') }}</label>
+                    <div class="col-sm-6">
+                        <input id="wiki_ai_endpoint" type="url" class="form-control input-sized-lg" name="settings[wiki.ai_endpoint]" value="{{ $aiEndpoint }}" placeholder="https://api.openai.com/v1" autocomplete="off">
+                        <p class="form-help" id="wiki_ai_default_base_url" @if ($aiDefaultBase === '') style="display:none;" @endif>
+                            {{ __('Default') }}: <i id="wiki_ai_default_base_url_value">{{ $aiDefaultBase }}</i>
+                        </p>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label for="wiki_ai_model" class="col-sm-2 control-label">{{ __('Model') }}</label>
+                    <div class="col-sm-6">
+                        <div class="input-group input-sized-lg wiki-model-group">
+                            <select id="wiki_ai_model" class="form-control" name="settings[wiki.ai_model]" autocomplete="off">
+                                <option value=""></option>
+                                @if ($aiModel !== '' && !in_array($aiModel, $aiModels, true))
+                                    <option value="{{ $aiModel }}" selected="selected">{{ $aiModel }}</option>
+                                @endif
+                                @foreach ($aiModels as $modelOption)
+                                    <option value="{{ $modelOption }}" @if ((string) $modelOption === $aiModel) selected="selected" @endif>{{ $modelOption }}</option>
+                                @endforeach
+                            </select>
+                            <span class="input-group-btn">
+                                <button class="btn btn-primary" type="button" id="wiki_ai_load_models"
+                                        data-url="{{ $settings['wiki.ai_models_url'] ?? route('wiki.ai.models') }}"
+                                        data-loading-text="{{ __('Loading…') }}"
+                                        data-label="{{ __('Load models') }}">
+                                    {{ __('Load models') }}
+                                </button>
+                            </span>
+                        </div>
+                        <p id="wiki_ai_models_status" class="help-block" aria-live="polite"></p>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label for="wiki_ai_system_prompt" class="col-sm-2 control-label">{{ __('System prompt') }}</label>
+                    <div class="col-sm-6">
+                        <textarea id="wiki_ai_system_prompt" class="form-control" name="settings[wiki.ai_system_prompt]" rows="5" maxlength="{{ \Modules\Wiki\Support\InstanceSettings::MAX_AI_SYSTEM_PROMPT }}">{{ $aiSystemPrompt }}</textarea>
+                        <p class="form-help">{{ __('Additional instructions for Wiki ask. Grounding to wiki excerpts and source citations are always enforced.') }}</p>
+                        <button type="button" id="wiki_ai_reset_prompt" class="btn btn-default btn-sm margin-top-5" data-default="{{ $aiDefaultSystemPrompt }}">{{ __('Reset to Default') }}</button>
                     </div>
                 </div>
 
                 <div class="form-group margin-top">
                     <div class="col-sm-6 col-sm-offset-2">
                         <button type="submit" class="btn btn-primary">{{ __('Save') }}</button>
-                        <a class="btn btn-link" href="{{ route('wiki.teams') }}">{{ __('Wiki teams') }}</a>
                     </div>
                 </div>
             </form>
+
+                {{-- Team attach/edit modal template (cloned into showModal) --}}
+                <div id="wiki-team-modal-template" class="hide">
+                    <form class="form-horizontal wiki-team-modal-form">
+                        <input type="hidden" name="provider_config_id" value="">
+                        <input type="hidden" name="editing_team_id" value="">
+                        <div class="form-group">
+                            <label class="col-sm-3 control-label">{{ __('Team') }}</label>
+                            <div class="col-sm-8">
+                                <select class="form-control" name="team_id" required></select>
+                                <p class="help-block wiki-team-bound-hint hide">{{ __('This team is already linked to another provider and will be moved.') }}</p>
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label class="col-sm-3 control-label">{{ __('Service account API key') }}</label>
+                            <div class="col-sm-8">
+                                <input type="password" class="form-control" name="api_key" value="" autocomplete="new-password">
+                                <p class="help-block">{{ __('Leave blank to keep the current key. The key stays on the server and is never sent to the browser after save.') }}</p>
+                            </div>
+                        </div>
+                        <div class="form-group wiki-modal-publish-row hide">
+                            <label class="col-sm-3 control-label">{{ __('New documents') }}</label>
+                            <div class="col-sm-8">
+                                <select class="form-control" name="draft_publish_policy">
+                                    <option value="publish">{{ __('Publish immediately') }}</option>
+                                    <option value="draft">{{ __('Always save as draft') }}</option>
+                                    <option value="choice" selected>{{ __('Let agent choose (draft or publish)') }}</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label class="col-sm-3 control-label">{{ __('Draft placement') }}</label>
+                            <div class="col-sm-8">
+                                <select class="form-control" name="draft_mode">
+                                    <option value="">{{ __('Not configured') }}</option>
+                                    <option value="fixed">{{ __('Fixed place') }}</option>
+                                    <option value="free">{{ __('Agent chooses') }}</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="form-group wiki-modal-place-fields hide">
+                            <label class="col-sm-3 control-label">{{ __('Fixed place') }}</label>
+                            <div class="col-sm-8">
+                                <div class="row">
+                                    <div class="col-xs-4">
+                                        <select class="form-control" name="draft_place_type">
+                                            <option value="collection">{{ __('Collection') }}</option>
+                                            <option value="document">{{ __('Parent document') }}</option>
+                                        </select>
+                                    </div>
+                                    <div class="col-xs-8">
+                                        <input type="text" class="form-control" name="draft_place_id" value="" placeholder="{{ __('Collection or document id') }}">
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="form-group margin-top">
+                            <div class="col-sm-8 col-sm-offset-3">
+                                <button type="button" class="btn btn-primary wiki-team-modal-save">{{ __('Save') }}</button>
+                                <button type="button" class="btn btn-default wiki-team-modal-test">{{ __('Test connection') }}</button>
+                                <button type="button" class="btn btn-link" data-dismiss="modal">{{ __('Cancel') }}</button>
+                                <p class="help-block wiki-team-modal-status hide" aria-live="polite"></p>
+                            </div>
+                        </div>
+                    </form>
+                </div>
+            </div>
         </div>
     </div>
-</div>
+@section('javascript')
+    @parent
+(function () {
+    function wikiEscapeHtml(value) {
+        return String(value == null ? '' : value)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    function wikiInitModelSelect2($model) {
+        if (!$.fn.select2 || !$model || !$model.length) return;
+        $model.select2({
+            tags: true,
+            allowClear: true,
+            placeholder: 'gpt-4o-mini',
+            width: '100%'
+        });
+    }
+
+    function wikiFillModelPicker(models, selected) {
+        var select = document.getElementById('wiki_ai_model');
+        if (!select) return;
+        var $select = $(select);
+        var current = selected !== undefined ? String(selected || '') : String($select.val() || '');
+        if ($.fn.select2 && $select.data('select2')) {
+            $select.select2('destroy');
+        }
+        while (select.firstChild) {
+            select.removeChild(select.firstChild);
+        }
+        var emptyOpt = document.createElement('option');
+        emptyOpt.value = '';
+        select.appendChild(emptyOpt);
+
+        var list = (models || []).map(function (m) { return String(m); });
+        if (current && list.indexOf(current) === -1) {
+            var customOpt = document.createElement('option');
+            customOpt.value = current;
+            customOpt.textContent = current;
+            select.appendChild(customOpt);
+        }
+        list.forEach(function (id) {
+            var opt = document.createElement('option');
+            opt.value = id;
+            opt.textContent = id;
+            select.appendChild(opt);
+        });
+        if (current) {
+            select.value = current;
+        } else if (list.length) {
+            select.value = list[0];
+        } else {
+            select.value = '';
+        }
+        wikiInitModelSelect2($select);
+    }
+
+    function wikiInitAiSettings() {
+        var $provider = $('#wiki_ai_provider');
+        var $endpoint = $('#wiki_ai_endpoint');
+        var $model = $('#wiki_ai_model');
+        var $btn = $('#wiki_ai_load_models');
+        var $status = $('#wiki_ai_models_status');
+        if (!$provider.length || !$model.length || !$btn.length) return;
+        wikiInitModelSelect2($model);
+
+        function wikiNormUrl(url) {
+            return $.trim(url || '').replace(/\/+$/, '').toLowerCase();
+        }
+        function wikiSelectedBase() {
+            return $provider.find(':selected').attr('data-wiki-base-url') || '';
+        }
+        function wikiIsPresetUrl(url) {
+            var n = wikiNormUrl(url);
+            if (!n) return false;
+            var found = false;
+            $provider.find('option').each(function () {
+                var base = wikiNormUrl($(this).attr('data-wiki-base-url') || '');
+                if (base && base === n) found = true;
+            });
+            return found;
+        }
+        var endpointTouched = $.trim($endpoint.val() || '') !== '' && !wikiIsPresetUrl($endpoint.val());
+
+        $(document).on('submit', '.wiki-team-modal-form', function (e) {
+            e.preventDefault();
+        });
+
+        $('#wiki_ai_reset_prompt').on('click', function () {
+            $('#wiki_ai_system_prompt').val($(this).attr('data-default') || '');
+        });
+
+        $endpoint.on('input', function () {
+            var current = $.trim($endpoint.val() || '');
+            endpointTouched = current !== '' && wikiNormUrl(current) !== wikiNormUrl(wikiSelectedBase());
+        });
+
+        $provider.on('change', function () {
+            var base = wikiSelectedBase();
+            if (base) {
+                $('#wiki_ai_default_base_url_value').text(base);
+                $('#wiki_ai_default_base_url').show();
+            } else {
+                $('#wiki_ai_default_base_url').hide();
+            }
+            if (!endpointTouched) {
+                $endpoint.val(base);
+            }
+        });
+
+        $btn.on('click', function () {
+            if ($btn.prop('disabled')) return;
+            var url = $btn.attr('data-url') || $btn.data('url');
+            if (!url) {
+                $status.removeClass('text-success').addClass('text-danger')
+                    .text(@json(__('Could not load models.')));
+                return;
+            }
+            var endpoint = $.trim($endpoint.val() || '');
+            var apiKey = $.trim($('#wiki_ai_api_key').val() || '');
+            if (!endpoint) {
+                $status.removeClass('text-success').addClass('text-danger')
+                    .text(@json(__('AI endpoint must be an https URL with a host.')));
+                return;
+            }
+            $btn.prop('disabled', true).text($btn.attr('data-loading-text') || $btn.data('loading-text') || '…');
+            $status.removeClass('text-success text-danger').text('');
+            $.ajax({
+                url: url,
+                method: 'POST',
+                dataType: 'json',
+                data: {
+                    _token: $('meta[name="csrf-token"]').attr('content'),
+                    endpoint: endpoint,
+                    api_key: apiKey
+                }
+            }).done(function (data) {
+                if (data && data.status === 'success' && $.isArray(data.models) && data.models.length) {
+                    wikiFillModelPicker(data.models, $model.val());
+                    $status.removeClass('text-danger').addClass('text-success')
+                        .text(String(data.models.length) + ' ' + @json(__('models loaded.')));
+                } else {
+                    var msg = (data && data.msg) ? data.msg : @json(__('Could not load models.'));
+                    $status.removeClass('text-success').addClass('text-danger').text(msg);
+                    wikiFlash('error', msg);
+                }
+            }).fail(function (xhr) {
+                var msg = (xhr.responseJSON && xhr.responseJSON.msg)
+                    ? xhr.responseJSON.msg
+                    : @json(__('Could not load models.'));
+                $status.removeClass('text-success').addClass('text-danger').text(msg);
+                wikiFlash('error', msg);
+            }).always(function () {
+                $btn.prop('disabled', false).text($btn.attr('data-label') || $btn.data('label') || 'Load models');
+            });
+        });
+    }
+
+    function wikiToken() {
+        return $('meta[name="csrf-token"]').attr('content');
+    }
+
+    function wikiFlash(type, msg) {
+        if (typeof window.showFloatingAlert === 'function') {
+            window.showFloatingAlert(type, msg);
+            return;
+        }
+        alert(msg);
+    }
+
+    function wikiInitProviderTeams() {
+        var $list = $('#wiki-provider-list');
+        if (!$list.length) return;
+
+        var deleteUrl = $list.data('delete-url');
+        var teamSaveUrl = $list.data('team-save-url');
+        var teamDetachUrl = $list.data('team-detach-url');
+        var attachableUrl = $list.data('attachable-url');
+        var testUrl = $list.data('test-url');
+
+        function upsertTeamRow($card, team) {
+            var $ul = $card.find('.wiki-provider-teams');
+            $ul.find('.wiki-provider-teams-empty').remove();
+            var $existing = $ul.find('.wiki-provider-team[data-team-id="' + team.id + '"]');
+            var keyLabel = team.has_key
+                ? ($list.data('key-set-label') || 'Set')
+                : ($list.data('key-missing-label') || 'Missing');
+            var html = '<li class="wiki-provider-team" data-team-id="' + team.id + '"'
+                + ' data-draft-mode="' + wikiEscapeHtml(team.draft_mode || '') + '"'
+                + ' data-draft-place-type="' + wikiEscapeHtml(team.draft_place_type || '') + '"'
+                + ' data-draft-place-id="' + wikiEscapeHtml(team.draft_place_id || '') + '"'
+                + ' data-draft-publish-policy="' + wikiEscapeHtml(team.draft_publish_policy || 'choice') + '"'
+                + ' data-has-key="' + (team.has_key ? '1' : '0') + '">'
+                + '<a href="#" class="wiki-edit-team">' + wikiEscapeHtml(team.name) + '</a>'
+                + ' <span class="text-muted">· ' + wikiEscapeHtml(keyLabel) + '</span>'
+                + ' <button type="button" class="btn btn-link btn-xs wiki-detach-team" title="'
+                + wikiEscapeHtml($list.data('remove-label') || 'Remove') + '">&times;</button></li>';
+            if ($existing.length) {
+                $existing.replaceWith(html);
+            } else {
+                $ul.append(html);
+            }
+        }
+
+        $list.on('click', '.wiki-delete-provider', function (e) {
+            e.preventDefault();
+            var $card = $(this).closest('.wiki-provider-card');
+            var id = $card.data('config-id');
+            var label = $card.data('config-label') || id;
+            var text = ($list.data('confirm-delete') || 'Delete?') + ' <strong>' + wikiEscapeHtml(label) + '</strong>';
+            if (typeof showModalConfirm !== 'function') {
+                if (!window.confirm(text.replace(/<[^>]+>/g, ''))) return;
+                doDelete();
+                return;
+            }
+            showModalConfirm(text, 'wiki-confirm-delete-provider', {
+                on_show: function (modal) {
+                    modal.find('.wiki-confirm-delete-provider').on('click', function () {
+                        modal.modal('hide');
+                        doDelete();
+                    });
+                }
+            }, $list.data('delete-label') || 'Delete');
+
+            function doDelete() {
+                $.ajax({
+                    url: deleteUrl,
+                    method: 'POST',
+                    dataType: 'json',
+                    data: { _token: wikiToken(), id: id }
+                }).done(function (data) {
+                    if (data && data.status === 'success') {
+                        $card.slideUp(150, function () { $card.remove(); });
+                        wikiFlash('success', data.msg || 'OK');
+                    } else {
+                        wikiFlash('error', (data && data.msg) || 'Error');
+                    }
+                }).fail(function (xhr) {
+                    wikiFlash('error', (xhr.responseJSON && xhr.responseJSON.msg) || 'Error');
+                });
+            }
+        });
+
+        $list.on('click', '.wiki-detach-team', function (e) {
+            e.preventDefault();
+            var $li = $(this).closest('.wiki-provider-team');
+            var $card = $(this).closest('.wiki-provider-card');
+            var teamId = $li.data('team-id');
+            var name = $li.find('.wiki-edit-team').text();
+            var text = ($list.data('confirm-detach') || 'Remove?') + ' <strong>' + wikiEscapeHtml(name) + '</strong>';
+            function doDetach() {
+                $.ajax({
+                    url: teamDetachUrl,
+                    method: 'POST',
+                    dataType: 'json',
+                    data: { _token: wikiToken(), team_id: teamId }
+                }).done(function (data) {
+                    if (data && data.status === 'success') {
+                        $li.remove();
+                        if (!$card.find('.wiki-provider-team').length) {
+                            $card.find('.wiki-provider-teams').html(
+                                '<li class="text-muted wiki-provider-teams-empty">' +
+                                wikiEscapeHtml(@json(__('No teams attached yet.'))) + '</li>'
+                            );
+                        }
+                        wikiFlash('success', data.msg || 'OK');
+                    } else {
+                        wikiFlash('error', (data && data.msg) || 'Error');
+                    }
+                }).fail(function (xhr) {
+                    wikiFlash('error', (xhr.responseJSON && xhr.responseJSON.msg) || 'Error');
+                });
+            }
+            if (typeof showModalConfirm !== 'function') {
+                if (!window.confirm(text.replace(/<[^>]+>/g, ''))) return;
+                doDetach();
+                return;
+            }
+            showModalConfirm(text, 'wiki-confirm-detach-team', {
+                on_show: function (modal) {
+                    modal.find('.wiki-confirm-detach-team').on('click', function () {
+                        modal.modal('hide');
+                        doDetach();
+                    });
+                }
+            }, $list.data('remove-label') || 'Remove');
+        });
+
+        function openTeamModal($card, editTeam) {
+            var configId = $card.data('config-id');
+            var tpl = $('#wiki-team-modal-template').html();
+            if (!tpl || typeof showModal !== 'function') return;
+            var title = editTeam
+                ? ($list.data('edit-team-title') || 'Edit team')
+                : ($list.data('add-team-title') || 'Add team');
+
+            showModal({
+                title: title,
+                body: '<div class="wiki-team-modal-body">' + tpl + '</div>',
+                no_footer: 'true',
+                on_show: function (modal) {
+                    var $form = modal.find('.wiki-team-modal-form');
+                    $form.find('[name="provider_config_id"]').val(configId);
+                    var $teamSelect = $form.find('[name="team_id"]');
+                    var $hint = $form.find('.wiki-team-bound-hint');
+                    var $place = $form.find('.wiki-modal-place-fields');
+                    var draftMeta = $list.data('draft-meta') || {};
+                    if (typeof draftMeta === 'string') {
+                        try { draftMeta = JSON.parse(draftMeta); } catch (err) { draftMeta = {}; }
+                    }
+                    var providerType = $card.find('.wiki-provider-type').val() || '';
+                    var supportsDraft = !!(draftMeta[providerType] && draftMeta[providerType].supports_draft);
+                    $form.find('.wiki-modal-publish-row').toggleClass('hide', !supportsDraft);
+                    if (editTeam && editTeam.draft_publish_policy) {
+                        $form.find('[name="draft_publish_policy"]').val(editTeam.draft_publish_policy);
+                    }
+
+                    $form.find('[name="draft_mode"]').on('change', function () {
+                        $place.toggleClass('hide', $(this).val() !== 'fixed');
+                    });
+
+                    $teamSelect.on('change', function () {
+                        var bound = $(this).find(':selected').data('bound') || '';
+                        $hint.toggleClass('hide', !bound || bound === configId);
+                    });
+
+                    function loadTeams(done) {
+                        $.ajax({
+                            url: attachableUrl,
+                            method: 'POST',
+                            dataType: 'json',
+                            data: { _token: wikiToken(), provider_config_id: configId }
+                        }).done(function (data) {
+                            var teams = (data && data.teams) ? data.teams : [];
+                            var html = '';
+                            if (editTeam) {
+                                html += '<option value="' + editTeam.id + '" selected>' +
+                                    wikiEscapeHtml(editTeam.name) + '</option>';
+                                $teamSelect.prop('disabled', true);
+                                $form.find('[name="editing_team_id"]').val(editTeam.id);
+                                $form.find('[name="draft_mode"]').val(editTeam.draft_mode || '').trigger('change');
+                                $form.find('[name="draft_place_type"]').val(editTeam.draft_place_type || 'collection');
+                                $form.find('[name="draft_place_id"]').val(editTeam.draft_place_id || '');
+                                if (editTeam.has_key) {
+                                    $form.find('[name="api_key"]').attr('placeholder', '********');
+                                }
+                            } else {
+                                html += '<option value="">' + wikiEscapeHtml(@json(__('Select…'))) + '</option>';
+                                teams.forEach(function (t) {
+                                    html += '<option value="' + t.id + '" data-bound="' +
+                                        wikiEscapeHtml(t.bound_config_id || '') + '">' +
+                                        wikiEscapeHtml(t.name) +
+                                        (t.bound_config_id ? ' *' : '') +
+                                        '</option>';
+                                });
+                            }
+                            $teamSelect.html(html);
+                            if (typeof done === 'function') done();
+                        }).fail(function () {
+                            wikiFlash('error', 'Error');
+                        });
+                    }
+
+                    loadTeams();
+
+                    $form.find('.wiki-team-modal-test').on('click', function () {
+                        var $status = $form.find('.wiki-team-modal-status').removeClass('hide text-success text-danger');
+                        $.ajax({
+                            url: testUrl,
+                            method: 'POST',
+                            dataType: 'json',
+                            data: {
+                                _token: wikiToken(),
+                                provider_config_id: configId,
+                                team_id: $teamSelect.val() || $form.find('[name="editing_team_id"]').val() || 0,
+                                api_key: $form.find('[name="api_key"]').val() || ''
+                            }
+                        }).done(function (data) {
+                            var ok = data && data.status === 'success';
+                            $status.addClass(ok ? 'text-success' : 'text-danger')
+                                .text((data && data.msg) || (ok ? 'OK' : 'Error'));
+                        }).fail(function (xhr) {
+                            $status.addClass('text-danger')
+                                .text((xhr.responseJSON && xhr.responseJSON.msg) || 'Error');
+                        });
+                    });
+
+                    $form.find('.wiki-team-modal-save').on('click', function () {
+                        var teamId = $teamSelect.prop('disabled')
+                            ? $form.find('[name="editing_team_id"]').val()
+                            : $teamSelect.val();
+                        if (!teamId) {
+                            wikiFlash('error', @json(__('Select…')));
+                            return;
+                        }
+                        var $status = $form.find('.wiki-team-modal-status').removeClass('hide text-success text-danger');
+                        $.ajax({
+                            url: teamSaveUrl,
+                            method: 'POST',
+                            dataType: 'json',
+                            data: {
+                                _token: wikiToken(),
+                                provider_config_id: configId,
+                                team_id: teamId,
+                                api_key: $form.find('[name="api_key"]').val() || '',
+                                draft_mode: $form.find('[name="draft_mode"]').val() || '',
+                                draft_place_type: $form.find('[name="draft_place_type"]').val() || '',
+                                draft_place_id: $form.find('[name="draft_place_id"]').val() || '',
+                                draft_publish_policy: supportsDraft
+                                    ? ($form.find('[name="draft_publish_policy"]').val() || 'choice')
+                                    : 'publish'
+                            }
+                        }).done(function (data) {
+                            if (data && data.status === 'success' && data.team) {
+                                upsertTeamRow($card, data.team);
+                                modal.modal('hide');
+                                wikiFlash('success', data.msg || 'OK');
+                            } else {
+                                $status.addClass('text-danger').text((data && data.msg) || 'Error');
+                            }
+                        }).fail(function (xhr) {
+                            $status.addClass('text-danger')
+                                .text((xhr.responseJSON && xhr.responseJSON.msg) || 'Error');
+                        });
+                    });
+                }
+            });
+        }
+
+        $list.on('click', '.wiki-add-team', function (e) {
+            e.preventDefault();
+            openTeamModal($(this).closest('.wiki-provider-card'), null);
+        });
+
+        $list.on('click', '.wiki-edit-team', function (e) {
+            e.preventDefault();
+            var $li = $(this).closest('.wiki-provider-team');
+            openTeamModal($(this).closest('.wiki-provider-card'), {
+                id: $li.data('team-id'),
+                name: $(this).text(),
+                draft_mode: $li.data('draft-mode') || '',
+                draft_place_type: $li.data('draft-place-type') || '',
+                draft_place_id: $li.data('draft-place-id') || '',
+                draft_publish_policy: $li.attr('data-draft-publish-policy') || 'choice',
+                has_key: String($li.data('has-key')) === '1'
+            });
+        });
+    }
+
+    if (window.jQuery) {
+        jQuery(function () {
+            wikiInitAiSettings();
+            wikiInitProviderTeams();
+        });
+    } else {
+        document.addEventListener('DOMContentLoaded', function () {
+            wikiInitAiSettings();
+            wikiInitProviderTeams();
+        });
+    }
+})();
+@endsection

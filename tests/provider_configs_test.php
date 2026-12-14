@@ -95,6 +95,19 @@ $mig = ProviderConfigs::migrateFromLegacy(
 expect('migration created', ($mig['created'] ?? 0) >= 1);
 expect('migration updated team', ($mig['updated_teams'] ?? 0) === 1);
 expect('team has config id', !empty($teamA->meta['wiki']['provider_config_id']));
+$boundId = $teamA->meta['wiki']['provider_config_id'];
+$teamA->meta['wiki']['provider_config_id'] = 'missing-config';
+$rebind = ProviderConfigs::migrateFromLegacy(
+    $registry,
+    function () use ($teams) {
+        return $teams;
+    },
+    function () {
+        return 'https://knowledge.example.com';
+    }
+);
+expect('stale team rebound', ($rebind['updated_teams'] ?? 0) === 1);
+expect('stale id replaced', ($teamA->meta['wiki']['provider_config_id'] ?? '') === $boundId);
 
 $mig2 = ProviderConfigs::migrateFromLegacy($registry, function () {
     return [];

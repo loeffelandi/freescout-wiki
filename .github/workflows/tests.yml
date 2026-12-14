@@ -16,5 +16,7 @@ jobs:
         with:
           php-version: '8.3'
           coverage: none
+      - name: Install test dependencies
+        run: composer install --no-interaction --no-progress
       - name: Run suite
         run: bash tests/run.sh

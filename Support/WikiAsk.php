@@ -52,7 +52,8 @@ class WikiAsk
         HttpTransport $http,
         $endpoint,
         #[\SensitiveParameter] $apiKey,
-        $model
+        $model,
+        $customSystemPrompt = ''
     ) {
         $question = trim((string) $question);
         if ($question === '') {
@@ -77,12 +78,13 @@ class WikiAsk
                 'ok' => true,
                 'search_query' => $query,
                 'answer' => self::nothingFoundMessage(),
+                'answer_html' => self::answerHtml(self::nothingFoundMessage()),
                 'sources' => [],
                 'empty' => true,
             ];
         }
 
-        $completion = self::completeAnswer($http, $endpoint, $apiKey, $model, $question, $hits);
+        $completion = self::completeAnswer($http, $endpoint, $apiKey, $model, $question, $hits, $customSystemPrompt);
         if (isset($completion['error'])) {
             return [
                 'ok' => false,
@@ -91,10 +93,13 @@ class WikiAsk
             ];
         }
 
+        $answer = (string) $completion['answer'];
+
         return [
             'ok' => true,
             'search_query' => $query,
-            'answer' => (string) $completion['answer'],
+            'answer' => $answer,
+            'answer_html' => self::answerHtml($answer),
             'sources' => self::sourceList($hits),
             'empty' => false,
         ];
@@ -144,6 +149,7 @@ class WikiAsk
      * @param string $model
      * @param string $question
      * @param array $hits
+     * @param string $customSystemPrompt
      * @return array{answer?:string,error?:string}
      */
     public static function completeAnswer(
@@ -152,14 +158,24 @@ class WikiAsk
         #[\SensitiveParameter] $apiKey,
         $model,
         $question,
-        array $hits
+        array $hits,
+        $customSystemPrompt = ''
     ) {
         $context = self::hitContext($hits);
-        $system = 'You answer using only the provided wiki excerpts. '
+        $extraPrompt = trim((string) $customSystemPrompt);
+        if ($extraPrompt === '') {
+            $extraPrompt = InstanceSettings::effectiveAiSystemPrompt();
+        }
+        $system = 'You answer using only the provided wiki excerpts (numbered [1], [2], ...). '
             .'If they do not contain the answer, say that nothing relevant was found. '
             .'Do not invent documents or facts outside the excerpts. '
-            .'Write a concise answer in the same language as the question. '
-            .'At the end list the source titles you used, each on its own line prefixed with "- ".';
+            .'Write in the same language as the question. '
+            .'Format the answer in clean Markdown (short paragraphs, headings, or bullet lists where helpful). '
+            .'Cite used excerpts inline like [1] or [2]. '
+            .'Do not append a bibliography or source list at the end, because sources are shown separately.';
+        if ($extraPrompt !== '') {
+            $system .= "\n\nAdditional instructions:\n".$extraPrompt;
+        }
         $user = "Question:\n".$question."\n\nWiki excerpts:\n".$context;
         $text = self::chat($http, $endpoint, $apiKey, $model, $system, $user);
         if (isset($text['error'])) {
@@ -175,7 +191,7 @@ class WikiAsk
 
     /**
      * @param array $hits
-     * @return array<int, array{id:string,title:string,provider:string,team_id:int,collection:?string,url:string}>
+     * @return array<int, array{id:string,title:string,provider:string,team_id:int,collection:?string,url:string,base_url:string,open_url:string}>
      */
     public static function sourceList(array $hits)
     {
@@ -189,17 +205,49 @@ class WikiAsk
                 continue;
             }
             $seen[$key] = true;
+            $url = isset($hit['url']) ? (string) $hit['url'] : '';
+            $baseUrl = isset($hit['base_url']) ? (string) $hit['base_url'] : '';
+            $openUrl = $baseUrl !== '' ? OutlineUrl::absolute($baseUrl, $url, $id) : '';
             $out[] = [
                 'id' => $id,
                 'title' => isset($hit['title']) ? (string) $hit['title'] : $id,
                 'provider' => $provider,
                 'team_id' => isset($hit['team_id']) ? (int) $hit['team_id'] : 0,
                 'collection' => isset($hit['collection']) ? $hit['collection'] : null,
-                'url' => isset($hit['url']) ? (string) $hit['url'] : '',
+                'url' => $url,
+                'base_url' => $baseUrl,
+                'open_url' => $openUrl,
             ];
         }
 
         return $out;
+    }
+
+    /**
+     * Render Markdown AI answer into safe HTML for modal and internal notes.
+     *
+     * @param string $answer
+     * @return string
+     */
+    public static function answerHtml($answer)
+    {
+        $answer = trim((string) $answer);
+        if ($answer === '') {
+            return '';
+        }
+        if (class_exists('\Parsedown')) {
+            $parser = new \Parsedown();
+            $parser->setSafeMode(true);
+            $parser->setBreaksEnabled(true);
+            $html = $parser->text($answer);
+        } else {
+            $html = '<p>'.nl2br(htmlspecialchars($answer, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), false).'</p>';
+        }
+        if (class_exists('\Helper') && method_exists('\Helper', 'purifyHtml')) {
+            $html = \Helper::purifyHtml($html);
+        }
+
+        return $html;
     }
 
     /**
@@ -215,7 +263,7 @@ class WikiAsk
     }
 
     /**
-     * HTML note body: answer text (escaped) plus optional source deep-links.
+     * HTML note body: formatted answer plus source deep-links.
      *
      * @param string $answer
      * @param array $sources
@@ -226,7 +274,8 @@ class WikiAsk
         $esc = function ($value) {
             return htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         };
-        $parts = ['<p>'.nl2br($esc(trim((string) $answer)), false).'</p>'];
+        $rendered = self::answerHtml($answer);
+        $parts = $rendered !== '' ? [$rendered] : [];
         if ($sources) {
             $sourcesLabel = function_exists('__') ? __('Sources') : 'Sources';
             $parts[] = '<p><strong>'.$esc($sourcesLabel).'</strong></p><ul>';
@@ -343,6 +392,142 @@ class WikiAsk
         }
 
         return $endpoint.'/chat/completions';
+    }
+
+    /**
+     * OpenAI-compatible models list URL for an endpoint base.
+     *
+     * @param string $endpoint
+     * @return string
+     */
+    public static function modelsUrl($endpoint)
+    {
+        $endpoint = rtrim(trim((string) $endpoint), '/');
+        $endpoint = preg_replace('#/chat/completions$#i', '', $endpoint);
+        $endpoint = rtrim((string) $endpoint, '/');
+        if (preg_match('#/models$#i', $endpoint)) {
+            return $endpoint;
+        }
+
+        return $endpoint.'/models';
+    }
+
+    /**
+     * Fetch model ids from an OpenAI-compatible GET /models endpoint.
+     *
+     * @param HttpTransport $http
+     * @param string $endpoint
+     * @param string $apiKey
+     * @return array{ok:true,models:array<int,string>}|array{ok:false,error:string}
+     */
+    public static function listModels(HttpTransport $http, $endpoint, #[\SensitiveParameter] $apiKey)
+    {
+        if (!InstanceSettings::isValidAiEndpoint($endpoint)) {
+            return ['ok' => false, 'error' => 'invalid_ai_endpoint'];
+        }
+        $apiKey = trim((string) $apiKey);
+        if ($apiKey === '') {
+            return ['ok' => false, 'error' => 'missing_ai_key'];
+        }
+
+        $url = self::modelsUrl($endpoint);
+        if ($http instanceof \Modules\Wiki\Knowledge\CurlHttpTransport) {
+            $response = self::getJsonLong($url, $apiKey);
+        } else {
+            $response = $http->requestJson('GET', $url, 'Bearer '.$apiKey, null);
+        }
+        if (!empty($response['error'])) {
+            return ['ok' => false, 'error' => 'ai_unreachable', 'detail' => (string) $response['error']];
+        }
+        $status = (int) ($response['status'] ?? 0);
+        if ($status < 200 || $status >= 300) {
+            return ['ok' => false, 'error' => 'ai_http_'.$status];
+        }
+        $body = $response['body'];
+        if (!is_array($body)) {
+            return ['ok' => false, 'error' => 'ai_bad_response'];
+        }
+
+        $rows = [];
+        if (isset($body['data']) && is_array($body['data'])) {
+            $rows = $body['data'];
+        } elseif (isset($body['models']) && is_array($body['models'])) {
+            $rows = $body['models'];
+        }
+        $models = [];
+        $seen = [];
+        foreach ($rows as $row) {
+            $id = '';
+            if (is_array($row)) {
+                $id = isset($row['id']) ? (string) $row['id'] : (isset($row['name']) ? (string) $row['name'] : '');
+                if (strpos($id, 'models/') === 0) {
+                    $id = substr($id, strlen('models/'));
+                }
+            } elseif (is_string($row)) {
+                $id = $row;
+            }
+            $id = trim($id);
+            if ($id === '' || isset($seen[$id])) {
+                continue;
+            }
+            $seen[$id] = true;
+            $models[] = $id;
+        }
+        sort($models, SORT_STRING | SORT_FLAG_CASE);
+
+        return ['ok' => true, 'models' => $models];
+    }
+
+    /**
+     * Longer GET for /models (CurlHttpTransport defaults to 10s).
+     *
+     * @param string $url
+     * @param string $apiKey
+     * @return array{status:int, body:array|null, raw:string, error:?string}
+     */
+    protected static function getJsonLong($url, #[\SensitiveParameter] $apiKey)
+    {
+        $url = trim((string) $url);
+        if (!preg_match('#^https://#i', $url)) {
+            return ['status' => 0, 'body' => null, 'raw' => '', 'error' => 'https_required'];
+        }
+        $ch = curl_init($url);
+        if ($ch === false) {
+            return ['status' => 0, 'body' => null, 'raw' => '', 'error' => 'curl_init_failed'];
+        }
+        curl_setopt_array($ch, [
+            CURLOPT_HTTPGET => true,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_HTTPHEADER => [
+                'Accept: application/json',
+                'Authorization: Bearer '.$apiKey,
+            ],
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
+            CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTPS,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_MAXREDIRS => 0,
+            CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_TIMEOUT => self::HTTP_TIMEOUT,
+        ]);
+        $raw = curl_exec($ch);
+        $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curlError = curl_error($ch);
+        if ($raw === false) {
+            return [
+                'status' => $status,
+                'body' => null,
+                'raw' => '',
+                'error' => $curlError !== '' ? $curlError : 'curl_exec_failed',
+            ];
+        }
+        $decoded = json_decode($raw, true);
+
+        return [
+            'status' => $status,
+            'body' => is_array($decoded) ? $decoded : null,
+            'raw' => (string) $raw,
+            'error' => null,
+        ];
     }
 
     /**

@@ -19,29 +19,7 @@ class WikiTeamController extends Controller
     {
         $this->authorizeAdmin();
 
-        $teams = [];
-        if (class_exists('\Team') && method_exists('\Team', 'getTeams')) {
-            foreach (\Team::getTeams() as $team) {
-                $connection = TeamConnection::get($team);
-                $public = TeamConnection::publicView($connection);
-                if ($public && !empty($public['provider_config_id'])) {
-                    $cfg = ProviderConfigs::get($public['provider_config_id']);
-                    if ($cfg) {
-                        $public['provider_label'] = $cfg['label'];
-                    }
-                }
-                $teams[] = [
-                    'id' => (int) $team->id,
-                    'name' => (string) $team->first_name,
-                    'connection' => $public,
-                ];
-            }
-        }
-
-        return view('wiki::teams.index', [
-            'teams' => $teams,
-            'hasProviders' => count(ProviderConfigs::all()) > 0,
-        ]);
+        return redirect()->route('settings', ['section' => 'wiki']);
     }
 
     /**

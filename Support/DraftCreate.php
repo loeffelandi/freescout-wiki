@@ -144,7 +144,7 @@ class DraftCreate
         $text = $customText !== null ? (string) $customText : $prefill['text'];
         $spec = method_exists($provider, 'draftEditorSpec') ? $provider->draftEditorSpec() : [];
         $contentFormat = isset($spec['content_format']) ? (string) $spec['content_format'] : 'markdown';
-        $policy = InstanceSettings::draftPublishPolicy($connection['provider'], $provider);
+        $policy = InstanceSettings::teamDraftPublishPolicy($connection, $provider);
         $shouldPublish = InstanceSettings::resolvePublishFlag($policy, (bool) $publish);
 
         $result = $provider->createDraft($baseUrl, $connection['api_key'], [

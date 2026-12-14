@@ -11,7 +11,12 @@ class InstanceSettings
     const OPTION_AI_ENDPOINT = 'wiki.ai_endpoint';
     const OPTION_AI_API_KEY = 'wiki.ai_api_key';
     const OPTION_AI_MODEL = 'wiki.ai_model';
+    const OPTION_AI_PROVIDER = 'wiki.ai_provider';
+    const OPTION_AI_MODELS = 'wiki.ai_models';
+    const OPTION_AI_SYSTEM_PROMPT = 'wiki.ai_system_prompt';
     const OPTION_DRAFT_PUBLISH_POLICIES = 'wiki.draft_publish_policies';
+
+    const MAX_AI_SYSTEM_PROMPT = 4000;
 
     const DRAFT_POLICY_DRAFT = 'draft';
     const DRAFT_POLICY_PUBLISH = 'publish';
@@ -83,6 +88,26 @@ class InstanceSettings
     }
 
     /**
+     * Team policy, forced to publish when the provider cannot create unpublished drafts.
+     *
+     * @param array $connection
+     * @param object|null $provider
+     * @return string
+     */
+    public static function teamDraftPublishPolicy(array $connection, $provider = null)
+    {
+        if ($provider && method_exists($provider, 'supportsUnpublishedDraft') && !$provider->supportsUnpublishedDraft()) {
+            return self::DRAFT_POLICY_PUBLISH;
+        }
+        $stored = isset($connection['draft_publish_policy']) ? (string) $connection['draft_publish_policy'] : '';
+        if (self::isValidDraftPolicy($stored)) {
+            return $stored;
+        }
+
+        return self::draftPublishPolicy(isset($connection['provider']) ? $connection['provider'] : '');
+    }
+
+    /**
      * Resolve whether a newly created ticket document must be published under the given policy.
      *
      * @param string $policy draft|publish|choice
@@ -144,6 +169,171 @@ class InstanceSettings
     public static function aiModel()
     {
         return trim((string) \Option::get(self::OPTION_AI_MODEL, ''));
+    }
+
+    /**
+     * Selected AI provider preset id (openai, custom, …).
+     *
+     * @return string
+     */
+    public static function aiProvider()
+    {
+        $id = strtolower(trim((string) \Option::get(self::OPTION_AI_PROVIDER, '')));
+        $presets = self::aiProviderPresets();
+        if ($id !== '' && isset($presets[$id])) {
+            return $id;
+        }
+
+        return self::detectAiProvider(self::aiEndpoint());
+    }
+
+    /**
+     * Cached model ids from the last successful "Load models".
+     *
+     * @return array<int, string>
+     */
+    public static function aiModels()
+    {
+        $raw = class_exists('\Option') ? \Option::get(self::OPTION_AI_MODELS, '') : '';
+        if (is_array($raw)) {
+            $decoded = $raw;
+        } elseif (is_string($raw) && trim($raw) !== '') {
+            $decoded = json_decode($raw, true);
+        } else {
+            $decoded = [];
+        }
+        if (!is_array($decoded)) {
+            return [];
+        }
+        $out = [];
+        foreach ($decoded as $model) {
+            $model = trim((string) $model);
+            if ($model !== '') {
+                $out[] = $model;
+            }
+        }
+
+        return array_values(array_unique($out));
+    }
+
+    /**
+     * @return string
+     */
+    public static function defaultAiSystemPrompt()
+    {
+        return 'Answer clearly, accurately, and concisely using only the provided wiki excerpts. Structure the answer with short paragraphs, headings, or bullet lists where helpful.';
+    }
+
+    /**
+     * Custom system prompt configured for Wiki ask (empty when unset).
+     *
+     * @return string
+     */
+    public static function aiSystemPrompt()
+    {
+        $raw = class_exists('\Option') ? (string) \Option::get(self::OPTION_AI_SYSTEM_PROMPT, '') : '';
+        $raw = trim($raw);
+        if ($raw === '') {
+            return '';
+        }
+        if (function_exists('mb_substr')) {
+            return (string) mb_substr($raw, 0, self::MAX_AI_SYSTEM_PROMPT, 'UTF-8');
+        }
+
+        return substr($raw, 0, self::MAX_AI_SYSTEM_PROMPT);
+    }
+
+    /**
+     * @return string
+     */
+    public static function effectiveAiSystemPrompt()
+    {
+        $custom = self::aiSystemPrompt();
+
+        return $custom !== '' ? $custom : self::defaultAiSystemPrompt();
+    }
+
+    /**
+     * @param string $prompt
+     * @return string normalized stored value
+     */
+    public static function saveAiSystemPrompt($prompt)
+    {
+        $prompt = trim((string) $prompt);
+        if (function_exists('mb_substr')) {
+            $prompt = (string) mb_substr($prompt, 0, self::MAX_AI_SYSTEM_PROMPT, 'UTF-8');
+        } else {
+            $prompt = substr($prompt, 0, self::MAX_AI_SYSTEM_PROMPT);
+        }
+        if ($prompt === trim(self::defaultAiSystemPrompt())) {
+            $prompt = '';
+        }
+        if (class_exists('\Option')) {
+            \Option::set(self::OPTION_AI_SYSTEM_PROMPT, $prompt);
+        }
+
+        return $prompt;
+    }
+
+    /**
+     * @param array<int, string> $models
+     * @return void
+     */
+    public static function saveAiModels(array $models)
+    {
+        $clean = [];
+        foreach ($models as $model) {
+            $model = trim((string) $model);
+            if ($model !== '') {
+                $clean[] = $model;
+            }
+        }
+        \Option::set(self::OPTION_AI_MODELS, json_encode(array_values(array_unique($clean))));
+    }
+
+    /**
+     * OpenAI-compatible HTTPS presets (Wiki ask never calls FreeScout AiIntegration).
+     *
+     * @return array<string, array{name:string,base_url:string}>
+     */
+    public static function aiProviderPresets()
+    {
+        return [
+            'openai' => ['name' => 'OpenAI', 'base_url' => 'https://api.openai.com/v1'],
+            'gemini' => ['name' => 'Gemini (Google AI Studio)', 'base_url' => 'https://generativelanguage.googleapis.com/v1beta/openai'],
+            'deepseek' => ['name' => 'DeepSeek', 'base_url' => 'https://api.deepseek.com'],
+            'xai' => ['name' => 'xAI', 'base_url' => 'https://api.x.ai/v1'],
+            'mistral' => ['name' => 'Mistral AI', 'base_url' => 'https://api.mistral.ai/v1'],
+            'groq' => ['name' => 'Groq', 'base_url' => 'https://api.groq.com/openai/v1'],
+            'perplexity' => ['name' => 'Perplexity', 'base_url' => 'https://api.perplexity.ai'],
+            'together' => ['name' => 'Together AI', 'base_url' => 'https://api.together.xyz/v1'],
+            'fireworks' => ['name' => 'Fireworks AI', 'base_url' => 'https://api.fireworks.ai/inference/v1'],
+            'openrouter' => ['name' => 'OpenRouter', 'base_url' => 'https://openrouter.ai/api/v1'],
+            'custom' => ['name' => 'Custom (OpenAI-compatible)', 'base_url' => ''],
+        ];
+    }
+
+    /**
+     * @param string $endpoint
+     * @return string
+     */
+    public static function detectAiProvider($endpoint)
+    {
+        $endpoint = rtrim(trim((string) $endpoint), '/');
+        if ($endpoint === '') {
+            return 'custom';
+        }
+        foreach (self::aiProviderPresets() as $id => $preset) {
+            if ($id === 'custom') {
+                continue;
+            }
+            $base = rtrim((string) $preset['base_url'], '/');
+            if ($base !== '' && strcasecmp($base, $endpoint) === 0) {
+                return $id;
+            }
+        }
+
+        return 'custom';
     }
 
     /**
@@ -242,15 +432,21 @@ class InstanceSettings
      * @param string $model
      * @return true|string error code
      */
-    public static function saveAi($endpoint, #[\SensitiveParameter] $apiKey, $model)
+    public static function saveAi($endpoint, #[\SensitiveParameter] $apiKey, $model, $provider = '')
     {
         $endpoint = trim((string) $endpoint);
         $apiKey = trim((string) $apiKey);
         $model = trim((string) $model);
+        $provider = strtolower(trim((string) $provider));
+        $presets = self::aiProviderPresets();
+        if ($provider === '' || !isset($presets[$provider])) {
+            $provider = self::detectAiProvider($endpoint);
+        }
 
         if ($endpoint === '') {
             \Option::set(self::OPTION_AI_ENDPOINT, '');
             \Option::set(self::OPTION_AI_MODEL, '');
+            \Option::set(self::OPTION_AI_PROVIDER, 'custom');
             // Keep key so restoring the endpoint does not force a re-entry; clear explicitly via wipe.
             return true;
         }
@@ -269,6 +465,7 @@ class InstanceSettings
 
         \Option::set(self::OPTION_AI_ENDPOINT, $endpoint);
         \Option::set(self::OPTION_AI_MODEL, $model);
+        \Option::set(self::OPTION_AI_PROVIDER, $provider);
         \Option::set(self::OPTION_AI_API_KEY, self::sealSecret($apiKey));
 
         return true;
