@@ -27,14 +27,6 @@ class CustomerShareAction
             return ['ok' => false, 'error' => $assert];
         }
 
-        $baseUrl = InstanceSettings::baseUrl();
-        if ($baseUrl === '') {
-            return ['ok' => false, 'error' => 'no_connection'];
-        }
-        if (!InstanceSettings::isValidBaseUrl($baseUrl)) {
-            return ['ok' => false, 'error' => 'invalid_base_url'];
-        }
-
         /** @var ProviderRegistry $registry */
         $registry = app(ProviderRegistry::class);
         $access = new TeamAccess($registry);
@@ -54,20 +46,24 @@ class CustomerShareAction
             $connections = array_merge($preferred, $rest);
         }
 
-        return self::resolveForConnections($registry, $connections, $baseUrl, $documentId, $options);
+        if (!$connections) {
+            return ['ok' => false, 'error' => 'no_access'];
+        }
+
+        return self::resolveForConnections($registry, $connections, '', $documentId, $options);
     }
 
     /**
      * Try matching team connections in priority order.
      *
      * @param ProviderRegistry $registry
-     * @param array<int, array{team_id:int,provider:string,api_key:string}> $connections
-     * @param string $baseUrl
+     * @param array<int, array{team_id:int,provider:string,api_key:string,base_url?:string}> $connections
+     * @param string $fallbackBaseUrl unused when rows carry base_url
      * @param string $documentId
      * @param array{days?:int,create?:bool,place_type?:string} $options
      * @return array
      */
-    public static function resolveForConnections(ProviderRegistry $registry, array $connections, $baseUrl, $documentId, array $options = [])
+    public static function resolveForConnections(ProviderRegistry $registry, array $connections, $fallbackBaseUrl, $documentId, array $options = [])
     {
         if (!$connections) {
             return ['ok' => false, 'error' => 'no_access'];
@@ -81,6 +77,12 @@ class CustomerShareAction
             $provider = $registry->get($providerName);
             if (!$provider) {
                 $lastError = ['ok' => false, 'error' => 'unknown_provider'];
+                continue;
+            }
+
+            $baseUrl = !empty($row['base_url']) ? (string) $row['base_url'] : (string) $fallbackBaseUrl;
+            if ($baseUrl === '' || !InstanceSettings::isValidBaseUrl($baseUrl)) {
+                $lastError = ['ok' => false, 'error' => 'invalid_base_url'];
                 continue;
             }
 

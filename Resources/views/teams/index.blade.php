@@ -9,12 +9,12 @@
         <div class="col-xs-12">
             <h1 class="margin-bottom">{{ __('Wiki teams') }}</h1>
             <p class="block-help">
-                {{ __('Each FreeScout team gets its own provider connection and service-account key. The service account is not a FreeScout user.') }}
+                {{ __('Each FreeScout team picks a named provider from Wiki settings and keeps its own service-account key. The service account is not a FreeScout user.') }}
             </p>
 
-            @if ($baseUrl === '')
+            @if (empty($hasProviders))
                 <div class="alert alert-warning">
-                    {{ __('Set the wiki base URL under Manage → Settings → Wiki first.') }}
+                    {{ __('Create a knowledge provider under Manage → Settings → Wiki first.') }}
                     <a href="{{ route('settings', ['section' => 'wiki']) }}">{{ __('Open settings') }}</a>
                 </div>
             @endif
@@ -35,7 +35,7 @@
                         @foreach ($teams as $row)
                             <tr>
                                 <td>{{ $row['name'] }}</td>
-                                <td>{{ $row['connection']['provider'] ?? '—' }}</td>
+                                <td>{{ $row['connection']['provider_label'] ?? ($row['connection']['provider'] ?? '—') }}</td>
                                 <td>{{ !empty($row['connection']['has_key']) ? __('Set') : __('Missing') }}</td>
                                 <td class="text-right">
                                     <a class="btn btn-default btn-sm" href="{{ route('wiki.teams.edit', ['id' => $row['id']]) }}">{{ __('Edit') }}</a>

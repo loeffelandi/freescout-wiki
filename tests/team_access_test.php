@@ -79,9 +79,9 @@ $teams = [
     new StubTeam(3, 'Broken'),
 ];
 $connections = [
-    1 => ['provider' => 'hr', 'api_key' => 'key-hr'],
-    2 => ['provider' => 'support', 'api_key' => 'key-sup'],
-    3 => ['provider' => 'broken', 'api_key' => 'key-bad'],
+    1 => ['provider' => 'hr', 'api_key' => 'key-hr', 'base_url' => 'https://example.com', 'provider_config_id' => 'c1'],
+    2 => ['provider' => 'support', 'api_key' => 'key-sup', 'base_url' => 'https://example.com', 'provider_config_id' => 'c2'],
+    3 => ['provider' => 'broken', 'api_key' => 'key-bad', 'base_url' => 'https://example.com', 'provider_config_id' => 'c3'],
 ];
 
 $accessBoth = new TeamAccess(

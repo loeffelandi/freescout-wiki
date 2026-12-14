@@ -1,6 +1,6 @@
 # Wiki
 
-FreeScout module that connects open-source knowledge bases to support tickets. Outline is the first provider. Teams get their own service-account key; agents search and read from the ticket sidebar.
+FreeScout module that connects knowledge bases to support tickets. Outline is the stable provider. Docmost, BookStack, and Confluence Cloud ship as **beta / untested** providers — see [docs/providers.md](docs/providers.md).
 
 License: [MIT](LICENSE). FreeScout itself remains AGPL; this module is a separate work under MIT, matching our other FreeScout modules.
 
@@ -8,7 +8,7 @@ License: [MIT](LICENSE). FreeScout itself remains AGPL; this module is a separat
 
 - FreeScout with the official Teams module
 - PHP 8.1+
-- An Outline instance reachable over public HTTPS (for the Outline provider)
+- A knowledge base reachable over public HTTPS (Outline stable; others beta)
 
 ## Installation
 
@@ -21,7 +21,7 @@ docker exec -u nginx -w /www/html freescout-app php artisan module:enable Wiki
 docker exec -u nginx -w /www/html freescout-app php artisan freescout:module-install wiki
 ```
 
-Then set the base URL and admin API key under Manage → Settings → Wiki, and per-team connections under Manage → Wiki teams.
+Then create named knowledge providers (type + HTTPS base URL) under Manage → Settings → Wiki, and per-team connections (provider entry + API key) under Manage → Wiki teams.
 
 ## Tests
 

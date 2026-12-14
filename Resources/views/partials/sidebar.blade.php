@@ -18,11 +18,20 @@
      data-draft-url="{{ route('wiki.ticket.draft') }}"
      data-draft-tree-url="{{ route('wiki.ticket.draft_tree') }}"
      data-share-url="{{ route('wiki.ticket.share') }}"
+     data-ask-url="{{ route('wiki.ticket.ask') }}"
+     data-ask-note-url="{{ route('wiki.ticket.ask_note') }}"
+     data-ask-enabled="{{ !empty($panel['ask_enabled']) ? '1' : '0' }}"
+     data-ask-prefill="{{ $panel['ask_prefill'] ?? '' }}"
+     data-ask-label="{{ __('Ask wiki') }}"
+     data-ask-submit-label="{{ __('Ask') }}"
+     data-ask-note-label="{{ __('Add answer as note') }}"
+     data-ask-error-label="{{ __('Could not reach the AI endpoint.') }}"
      data-drafts='@json($panel['drafts'] ?? [])'
      data-shares-sent='@json($panel['shares_sent'] ?? [])'
      data-share-label="{{ __('Share with customer') }}"
      data-share-short-label="{{ __('Customer') }}"
      data-share-warning="{{ __('This article will be readable on the internet without login for the chosen number of days.') }}"
+     data-share-warning-no-expiry="{{ __('This article will be readable on the internet without login. This provider cannot set an automatic expiry; revoke the share in the wiki when finished.') }}"
      data-share-days-label="{{ __('Days') }}"
      data-share-confirm-label="{{ __('Create share') }}"
      data-share-cancel-label="{{ __('Cancel') }}"
@@ -39,6 +48,17 @@
      data-draft-no-place-label="{{ __('Draft place is missing.') }}"
      data-draft-no-mode-label="{{ __('Draft mode is not configured for this team.') }}"
      data-draft-place-required-label="{{ __('Choose a place for the draft.') }}"
+     data-draft-next-label="{{ __('Next') }}"
+     data-draft-change-place-label="{{ __('Change place') }}"
+     data-draft-title-label="{{ __('Title') }}"
+     data-draft-content-label="{{ __('Content') }}"
+     data-draft-save-draft-label="{{ __('Save as draft') }}"
+     data-draft-publish-label="{{ __('Publish') }}"
+     data-draft-publish-hint="{{ __('Drafts stay unpublished in the team key account. Published articles are immediately visible and editable in the wiki.') }}"
+     data-draft-created-label="{{ __('Draft created and linked to this ticket.') }}"
+     data-draft-published-label="{{ __('Article published and linked to this ticket.') }}"
+     data-draft-title-required-label="{{ __('Title required.') }}"
+     data-draft-close-label="{{ __('Close') }}"
      data-link-label="{{ __('Link') }}"
      data-note-label="{{ __('Internal note') }}"
      data-note-short-label="{{ __('Note') }}"
@@ -52,7 +72,8 @@
      data-outline-label="{{ __('Open in Outline') }}"
      data-open-in-template="{{ __('Open in :provider') }}"
      data-provider-labels='@json(app(\Modules\Wiki\Knowledge\ProviderRegistry::class)->choices())'
-     data-base-url="{{ \Modules\Wiki\Support\InstanceSettings::baseUrl() }}"
+     data-base-urls='@json($panel['base_urls'] ?? [])'
+     data-base-url="{{ !empty($panel['base_urls'][0]) ? $panel['base_urls'][0] : '' }}"
      data-mermaid-url="{{ \Module::getPublicPath('wiki') }}/js/mermaid.min.js">
     <div class="panel-heading">
         <strong>{{ __('Wiki') }}</strong>
@@ -66,11 +87,32 @@
     </div>
     <div class="panel-body">
         <div class="form-group">
-            <input type="search" class="form-control input-sm" id="wiki-search-input"
-                   placeholder="{{ __('Search wiki') }}"
-                   value=""
-                   autocomplete="off">
+            <div class="wiki-search-wrap">
+                <input type="search" class="form-control input-sm" id="wiki-search-input"
+                       placeholder="{{ __('Search wiki') }}"
+                       value=""
+                       autocomplete="off">
+                <i class="glyphicon glyphicon-search wiki-search-icon" aria-hidden="true"></i>
+            </div>
         </div>
+
+        @if (!empty($panel['ask_enabled']))
+            <div class="wiki-ask margin-bottom" id="wiki-ask">
+                <label class="text-help text-uppercase small" for="wiki-ask-input">{{ __('Ask wiki') }}</label>
+                <textarea class="form-control input-sm wiki-ask-input" id="wiki-ask-input" rows="3">{{ $panel['ask_prefill'] ?? '' }}</textarea>
+                <div class="wiki-ask-actions margin-top">
+                    <button type="button" class="btn btn-default btn-sm wiki-ask-submit" id="wiki-ask-submit">
+                        <i class="glyphicon glyphicon-comment" aria-hidden="true"></i>
+                        {{ __('Ask') }}
+                    </button>
+                    <button type="button" class="btn btn-link btn-sm wiki-ask-note hide" id="wiki-ask-note">
+                        {{ __('Add answer as note') }}
+                    </button>
+                </div>
+                <p class="wiki-ask-status text-danger small hide" id="wiki-ask-status"></p>
+                <div class="wiki-ask-answer hide" id="wiki-ask-answer"></div>
+            </div>
+        @endif
 
         <div id="wiki-links" class="wiki-links margin-bottom">
             @if (!empty($panel['links']))
@@ -143,7 +185,8 @@
                     data-team-id="{{ $hit['team_id'] ?? 0 }}"
                     data-title="{{ $hit['title'] ?? '' }}"
                     data-collection="{{ $hit['collection'] ?? '' }}"
-                    data-url="{{ $hit['url'] ?? '' }}">
+                    data-url="{{ $hit['url'] ?? '' }}"
+                    data-base-url="{{ $hit['base_url'] ?? '' }}">
                     <div class="wiki-hit-title">{{ $hit['title'] ?? $hit['id'] }}</div>
                     @php
                         $collection = $hit['collection'] ?? '';
@@ -156,8 +199,11 @@
                         <div class="small">{{ str_limit(strip_tags($hit['snippet']), 140) }}</div>
                     @endif
                     @php
+                        $hitBase = !empty($hit['base_url'])
+                            ? (string) $hit['base_url']
+                            : (!empty($panel['base_urls'][0]) ? (string) $panel['base_urls'][0] : '');
                         $outlineHref = \Modules\Wiki\Support\OutlineUrl::absolute(
-                            \Modules\Wiki\Support\InstanceSettings::baseUrl(),
+                            $hitBase,
                             $hit['url'] ?? '',
                             $hit['id'] ?? ''
                         );

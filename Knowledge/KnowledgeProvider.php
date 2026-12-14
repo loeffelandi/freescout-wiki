@@ -30,6 +30,27 @@ interface KnowledgeProvider
     public function supportsCustomerLink();
 
     /**
+     * Whether customer shares can set an automatic expiry (days).
+     *
+     * @return bool
+     */
+    public function supportsShareExpiry();
+
+    /**
+     * Untested / community-validated provider.
+     *
+     * @return bool
+     */
+    public function isBeta();
+
+    /**
+     * Short admin note (credential format, EE, untested). Empty when stable.
+     *
+     * @return string
+     */
+    public function maturityNote();
+
+    /**
      * Probe URL + service-account key (e.g. Outline auth.info).
      *
      * @param string $baseUrl
@@ -88,11 +109,25 @@ interface KnowledgeProvider
     public function canWritePlace($baseUrl, #[\SensitiveParameter] $teamApiKey, $placeType, $placeId);
 
     /**
-     * Create an unpublished draft.
+     * Whether this provider supports creating unpublished drafts separately from published pages.
+     *
+     * @return bool
+     */
+    public function supportsUnpublishedDraft();
+
+    /**
+     * Editor dialect and capabilities for creating documents from tickets.
+     *
+     * @return array{flavor:string,content_format:string,features:array<string,bool>}
+     */
+    public function draftEditorSpec();
+
+    /**
+     * Create a draft or published document.
      *
      * @param string $baseUrl
      * @param string $teamApiKey
-     * @param array{title:string,text:string,collection_id:?string,parent_document_id:?string} $draft
+     * @param array{title:string,text:string,collection_id:?string,parent_document_id:?string,publish?:bool} $draft
      * @return array{id:string,title:string,url:string}|array{error:string}
      */
     public function createDraft($baseUrl, #[\SensitiveParameter] $teamApiKey, array $draft);

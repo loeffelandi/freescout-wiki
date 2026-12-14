@@ -37,7 +37,7 @@ class TeamAccess
      * Connections the agent may use, one per membership with a complete save.
      *
      * @param mixed $user
-     * @return array<int, array{team_id:int,team_name:string,provider:string,api_key:string}>
+     * @return array<int, array{team_id:int,team_name:string,provider:string,provider_config_id:string,base_url:string,api_key:string}>
      */
     public function connectionsForUser($user)
     {
@@ -55,10 +55,13 @@ class TeamAccess
             if (!$connection) {
                 continue;
             }
+            $baseUrl = isset($connection['base_url']) ? (string) $connection['base_url'] : '';
             $out[] = [
                 'team_id' => (int) $team->id,
                 'team_name' => isset($team->first_name) ? (string) $team->first_name : (string) $team->id,
                 'provider' => $connection['provider'],
+                'provider_config_id' => isset($connection['provider_config_id']) ? (string) $connection['provider_config_id'] : '',
+                'base_url' => $baseUrl,
                 'api_key' => $connection['api_key'],
             ];
         }
@@ -68,34 +71,36 @@ class TeamAccess
 
     /**
      * Search across every team connection. One failed key does not blank the others.
+     * Each connection uses its own base_url from the named provider config.
      *
      * @param mixed $user
-     * @param string $baseUrl
      * @param string $query
+     * @param string|null $unusedBaseUrl kept for call-site compatibility; ignored
      * @return array{hits: array, errors: array<int, array{team_id:int,team_name:string,error:string}>}
      */
-    public function search($user, $baseUrl, $query)
+    public function search($user, $unusedBaseUrl, $query = null)
     {
+        // Back-compat: older callers passed ($user, $baseUrl, $query).
+        if ($query === null) {
+            $query = (string) $unusedBaseUrl;
+        } else {
+            $query = (string) $query;
+        }
+
         $hits = [];
         $errors = [];
         $seen = [];
 
-        if (!InstanceSettings::isValidBaseUrl($baseUrl)) {
-            foreach ($this->connectionsForUser($user) as $connection) {
+        foreach ($this->connectionsForUser($user) as $connection) {
+            $baseUrl = (string) $connection['base_url'];
+            if (!InstanceSettings::isValidBaseUrl($baseUrl)) {
                 $errors[] = [
                     'team_id' => $connection['team_id'],
                     'team_name' => $connection['team_name'],
                     'error' => 'invalid_base_url',
                 ];
+                continue;
             }
-
-            return [
-                'hits' => [],
-                'errors' => $errors,
-            ];
-        }
-
-        foreach ($this->connectionsForUser($user) as $connection) {
             $provider = $this->registry->get($connection['provider']);
             if (!$provider instanceof KnowledgeProvider) {
                 $errors[] = [
@@ -121,6 +126,7 @@ class TeamAccess
                 $seen[$key] = true;
                 $hit['team_id'] = $connection['team_id'];
                 $hit['provider'] = $connection['provider'];
+                $hit['base_url'] = $baseUrl;
                 $hits[] = $hit;
             }
         }
@@ -132,12 +138,12 @@ class TeamAccess
     }
 
     /**
-     * Team connections for one provider. A positive team id is tried first.
+     * Team connections for one provider type. A positive team id is tried first.
      *
      * @param mixed $user
      * @param int $teamId
      * @param string $providerId
-     * @return array<int, array{team_id:int,team_name:string,provider:string,api_key:string}>
+     * @return array<int, array{team_id:int,team_name:string,provider:string,provider_config_id:string,base_url:string,api_key:string}>
      */
     public function readConnections($user, $teamId, $providerId)
     {
@@ -161,7 +167,7 @@ class TeamAccess
      * Read with the first team key that the provider accepts.
      *
      * @param mixed $user
-     * @param string $baseUrl
+     * @param string $baseUrl ignored when connections carry base_url; used as fallback
      * @param KnowledgeProvider $provider
      * @param int $teamId
      * @param string $providerId
@@ -170,12 +176,14 @@ class TeamAccess
      */
     public function readFirst($user, $baseUrl, KnowledgeProvider $provider, $teamId, $providerId, $documentId)
     {
-        if (!InstanceSettings::isValidBaseUrl($baseUrl)) {
-            return ['error' => 'invalid_base_url'];
-        }
         $last = ['error' => 'no_access'];
         foreach ($this->readConnections($user, $teamId, $providerId) as $connection) {
-            $result = $provider->read($baseUrl, $connection['api_key'], $documentId);
+            $url = !empty($connection['base_url']) ? (string) $connection['base_url'] : (string) $baseUrl;
+            if (!InstanceSettings::isValidBaseUrl($url)) {
+                $last = ['error' => 'invalid_base_url'];
+                continue;
+            }
+            $result = $provider->read($url, $connection['api_key'], $documentId);
             if (!isset($result['error'])) {
                 return $result;
             }

@@ -234,20 +234,25 @@ class OutlineRenderer
      */
     protected static function rewriteDocLinks($markdown)
     {
-        $base = self::wikiBaseUrl();
+        $bases = self::wikiBaseUrls();
 
         return preg_replace_callback(
             '#\[([^\]]+)\]\((/doc/[^)\s]+|https?://[^)\s]+)\)#',
-            function ($m) use ($base) {
+            function ($m) use ($bases) {
                 $label = $m[1];
                 $target = $m[2];
                 $id = '';
                 if (preg_match('#^/doc/(.+)$#', $target, $idMatch)) {
                     $id = trim($idMatch[1], "/ \t");
-                } elseif ($base !== '' && OutlineUrl::sameOrigin($base, $target)) {
-                    $path = parse_url($target, PHP_URL_PATH);
-                    if (is_string($path) && preg_match('#/doc/([^/]+)$#', $path, $idMatch)) {
-                        $id = trim($idMatch[1], "/ \t");
+                } else {
+                    foreach ($bases as $base) {
+                        if ($base !== '' && OutlineUrl::sameOrigin($base, $target)) {
+                            $path = parse_url($target, PHP_URL_PATH);
+                            if (is_string($path) && preg_match('#/doc/([^/]+)$#', $path, $idMatch)) {
+                                $id = trim($idMatch[1], "/ \t");
+                            }
+                            break;
+                        }
                     }
                 }
                 if ($id === '') {
@@ -262,18 +267,34 @@ class OutlineRenderer
     }
 
     /**
-     * @return string
+     * HTTPS base URLs from named provider configs (legacy wiki.base_url as fallback).
+     *
+     * @return array<int, string>
      */
-    protected static function wikiBaseUrl()
+    protected static function wikiBaseUrls()
     {
-        if (!class_exists('\Option')) {
-            return '';
-        }
+        $urls = [];
         try {
-            return \Modules\Wiki\Support\InstanceSettings::baseUrl();
+            foreach (\Modules\Wiki\Support\ProviderConfigs::all() as $row) {
+                if (!empty($row['base_url'])) {
+                    $urls[] = (string) $row['base_url'];
+                }
+            }
         } catch (\Throwable $e) {
-            return '';
+            // ignore
         }
+        if (!$urls) {
+            try {
+                $legacy = \Modules\Wiki\Support\InstanceSettings::baseUrl();
+                if ($legacy !== '') {
+                    $urls[] = $legacy;
+                }
+            } catch (\Throwable $e) {
+                // ignore
+            }
+        }
+
+        return $urls;
     }
 
     /**

@@ -6,6 +6,7 @@ use Modules\Wiki\Entities\WikiLink;
 use Modules\Wiki\Entities\WikiSearchCache;
 use Modules\Wiki\Entities\WikiShareSend;
 use Modules\Wiki\Knowledge\ProviderRegistry;
+use Modules\Wiki\Support\WikiAsk;
 
 /**
  * Assembles sidebar data for one agent and ticket.
@@ -88,11 +89,25 @@ class TicketPanel
         $drafts = self::draftCapabilities($user, $connections);
 
         $sharesSent = [];
-        $baseUrl = InstanceSettings::baseUrl();
+        $baseUrls = [];
+        foreach ($connections as $c) {
+            $u = isset($c['base_url']) ? (string) $c['base_url'] : '';
+            if ($u !== '' && InstanceSettings::isValidBaseUrl($u)) {
+                $baseUrls[$u] = true;
+            }
+        }
         try {
             foreach (WikiShareSend::sentForConversation((int) $conversation->id) as $send) {
-                $safeUrl = OutlineUrl::sanitizeStoredUrl($baseUrl, (string) $send->url);
-                if ($safeUrl === '' || !OutlineUrl::sameOrigin($baseUrl, $safeUrl)) {
+                $rawUrl = (string) $send->url;
+                $safeUrl = '';
+                foreach (array_keys($baseUrls) as $baseUrl) {
+                    $candidate = OutlineUrl::sanitizeStoredUrl($baseUrl, $rawUrl);
+                    if ($candidate !== '' && OutlineUrl::sameOrigin($baseUrl, $candidate)) {
+                        $safeUrl = $candidate;
+                        break;
+                    }
+                }
+                if ($safeUrl === '') {
                     continue;
                 }
                 $sharesSent[] = [
@@ -114,6 +129,15 @@ class TicketPanel
             $emptyReason = 'no_hits';
         }
 
+        $askEnabled = InstanceSettings::hasAiEndpoint();
+        $askPrefill = '';
+        if ($askEnabled && $thread) {
+            $askPrefill = WikiAsk::prefillQuestion(
+                (string) $conversation->subject,
+                (string) ($thread->body ?: '')
+            );
+        }
+
         return [
             'allowed' => true,
             'thread_id' => $threadId,
@@ -123,8 +147,11 @@ class TicketPanel
             'links' => $links,
             'drafts' => $drafts,
             'shares_sent' => $sharesSent,
+            'base_urls' => array_keys($baseUrls),
             'empty_reason' => $emptyReason,
             'fingerprint' => WikiSearchCache::fingerprintHits($hits),
+            'ask_enabled' => $askEnabled,
+            'ask_prefill' => $askPrefill,
         ];
     }
 
@@ -141,7 +168,6 @@ class TicketPanel
         if ($connections === null) {
             $connections = $access->connectionsForUser($user);
         }
-        $baseUrl = InstanceSettings::baseUrl();
         $registry = app(ProviderRegistry::class);
         $out = [];
         foreach ($connections as $row) {
@@ -154,6 +180,7 @@ class TicketPanel
             if (!$provider) {
                 continue;
             }
+            $baseUrl = isset($full['base_url']) ? (string) $full['base_url'] : (isset($row['base_url']) ? (string) $row['base_url'] : '');
             $cacheKey = 'wiki.draftcap.'.(int) $row['team_id'].'.'
                 .(isset($full['settings_rev']) ? (string) $full['settings_rev'] : '').'.'
                 .md5($baseUrl.'|'.$full['draft_mode'].'|'.$full['draft_place_type'].'|'.$full['draft_place_id']);
@@ -205,7 +232,6 @@ class TicketPanel
             ]);
         }
 
-        $baseUrl = InstanceSettings::baseUrl();
         $thread = self::latestCustomerThread($conversation);
         $threadId = $thread ? (int) $thread->id : 0;
         $query = $overrideQuery !== null ? trim((string) $overrideQuery) : '';
@@ -214,7 +240,7 @@ class TicketPanel
         }
 
         $access = new TeamAccess(app(ProviderRegistry::class));
-        $result = $access->search($user, $baseUrl, $query);
+        $result = $access->search($user, $query);
 
         if ($persist && $threadId && $overrideQuery === null) {
             foreach ($access->connectionsForUser($user) as $connection) {

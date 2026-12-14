@@ -69,4 +69,14 @@ Route::group([
         'uses' => 'WikiTicketController@share',
         'laroute' => true,
     ])->name('wiki.ticket.share');
+
+    Route::post('/wiki/ticket/ask', [
+        'uses' => 'WikiTicketController@ask',
+        'laroute' => true,
+    ])->name('wiki.ticket.ask');
+
+    Route::post('/wiki/ticket/ask-note', [
+        'uses' => 'WikiTicketController@askNote',
+        'laroute' => true,
+    ])->name('wiki.ticket.ask_note');
 });

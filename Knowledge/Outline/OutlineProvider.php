@@ -34,6 +34,21 @@ class OutlineProvider implements KnowledgeProvider
         return true;
     }
 
+    public function supportsShareExpiry()
+    {
+        return true;
+    }
+
+    public function isBeta()
+    {
+        return false;
+    }
+
+    public function maturityNote()
+    {
+        return '';
+    }
+
     public function testConnection($baseUrl, #[\SensitiveParameter] $apiKey)
     {
         $result = $this->client->call($baseUrl, $apiKey, 'auth.info', []);
@@ -124,12 +139,12 @@ class OutlineProvider implements KnowledgeProvider
 
         $nodes = [];
         $data = is_array($result['data']) ? $result['data'] : [];
+        $policiesById = $this->indexPolicies(isset($result['policies']) && is_array($result['policies']) ? $result['policies'] : []);
         foreach ($data as $row) {
             if (!is_array($row) || empty($row['id'])) {
                 continue;
             }
-            $permission = isset($row['permission']) ? $row['permission'] : null;
-            if (!$this->isWritePermission($permission)) {
+            if (!$this->canWriteCollection($row, $policiesById)) {
                 continue;
             }
             $collectionId = (string) $row['id'];
@@ -139,6 +154,14 @@ class OutlineProvider implements KnowledgeProvider
                 'title' => isset($row['name']) ? (string) $row['name'] : $collectionId,
                 'type' => 'collection',
             ];
+
+            $tree = $this->client->call($baseUrl, $teamApiKey, 'collections.documents', [
+                'id' => $collectionId,
+            ]);
+            if ($tree['ok'] && is_array($tree['data'])) {
+                $this->appendDocumentTree($nodes, $tree['data'], $collectionId);
+                continue;
+            }
 
             $docs = $this->client->call($baseUrl, $teamApiKey, 'documents.list', [
                 'collectionId' => $collectionId,
@@ -169,6 +192,33 @@ class OutlineProvider implements KnowledgeProvider
         ];
     }
 
+    /**
+     * Flatten Outline's nested collections.documents tree while preserving exact hierarchy order.
+     *
+     * @param array $nodes
+     * @param array $items
+     * @param string $parentId
+     * @return void
+     */
+    protected function appendDocumentTree(array &$nodes, array $items, $parentId)
+    {
+        foreach ($items as $doc) {
+            if (!is_array($doc) || empty($doc['id'])) {
+                continue;
+            }
+            $docId = (string) $doc['id'];
+            $nodes[] = [
+                'id' => $docId,
+                'parent_id' => $parentId,
+                'title' => isset($doc['title']) ? (string) $doc['title'] : $docId,
+                'type' => 'document',
+            ];
+            if (!empty($doc['children']) && is_array($doc['children'])) {
+                $this->appendDocumentTree($nodes, $doc['children'], $docId);
+            }
+        }
+    }
+
     public function hasWritableCollection($baseUrl, #[\SensitiveParameter] $teamApiKey)
     {
         $result = $this->client->call($baseUrl, $teamApiKey, 'collections.list', [
@@ -177,12 +227,12 @@ class OutlineProvider implements KnowledgeProvider
         if (!$result['ok'] || !is_array($result['data'])) {
             return false;
         }
+        $policiesById = $this->indexPolicies(isset($result['policies']) && is_array($result['policies']) ? $result['policies'] : []);
         foreach ($result['data'] as $row) {
             if (!is_array($row)) {
                 continue;
             }
-            $permission = isset($row['permission']) ? $row['permission'] : null;
-            if ($this->isWritePermission($permission)) {
+            if ($this->canWriteCollection($row, $policiesById)) {
                 return true;
             }
         }
@@ -205,9 +255,9 @@ class OutlineProvider implements KnowledgeProvider
             if (!$result['ok'] || !is_array($result['data'])) {
                 return false;
             }
-            $permission = isset($result['data']['permission']) ? $result['data']['permission'] : null;
+            $policiesById = $this->indexPolicies(isset($result['policies']) && is_array($result['policies']) ? $result['policies'] : []);
 
-            return $this->isWritePermission($permission);
+            return $this->canWriteCollection($result['data'], $policiesById);
         }
 
         if ($placeType === 'document') {
@@ -230,6 +280,51 @@ class OutlineProvider implements KnowledgeProvider
     }
 
     /**
+     * Index Outline policies by resource id.
+     *
+     * @param array $policies
+     * @return array<string, array>
+     */
+    protected function indexPolicies(array $policies)
+    {
+        $out = [];
+        foreach ($policies as $policy) {
+            if (is_array($policy) && !empty($policy['id']) && isset($policy['abilities']) && is_array($policy['abilities'])) {
+                $out[(string) $policy['id']] = $policy['abilities'];
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Check whether this key can create documents in a collection.
+     * Outline's collection.permission is only the workspace default; actual user/group
+     * write rights live in policies[].abilities.createDocument.
+     *
+     * @param array $row
+     * @param array<string, array> $policiesById
+     * @return bool
+     */
+    protected function canWriteCollection(array $row, array $policiesById)
+    {
+        $id = isset($row['id']) ? (string) $row['id'] : '';
+        if ($id !== '' && isset($policiesById[$id])) {
+            $abilities = $policiesById[$id];
+            if (array_key_exists('createDocument', $abilities)) {
+                return !empty($abilities['createDocument']);
+            }
+            if (array_key_exists('updateDocument', $abilities)) {
+                return !empty($abilities['updateDocument']);
+            }
+        }
+
+        $permission = isset($row['permission']) ? $row['permission'] : null;
+
+        return $this->isWritePermission($permission);
+    }
+
+    /**
      * @param mixed $permission
      * @return bool
      */
@@ -246,12 +341,34 @@ class OutlineProvider implements KnowledgeProvider
         return strpos($p, 'write') !== false;
     }
 
+    public function supportsUnpublishedDraft()
+    {
+        return true;
+    }
+
+    public function draftEditorSpec()
+    {
+        return [
+            'flavor' => 'outline_gfm',
+            'content_format' => 'markdown',
+            'features' => [
+                'headings' => true,
+                'strikethrough' => true,
+                'tables' => true,
+                'blockquote' => true,
+                'code_block' => true,
+                'hr' => true,
+                'links' => true,
+            ],
+        ];
+    }
+
     public function createDraft($baseUrl, #[\SensitiveParameter] $teamApiKey, array $draft)
     {
         $body = [
             'title' => (string) $draft['title'],
             'text' => (string) $draft['text'],
-            'publish' => false,
+            'publish' => !empty($draft['publish']),
         ];
         if (!empty($draft['collection_id'])) {
             $body['collectionId'] = (string) $draft['collection_id'];

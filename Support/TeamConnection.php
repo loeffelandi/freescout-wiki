@@ -3,8 +3,7 @@
 namespace Modules\Wiki\Support;
 
 /**
- * Provider + service-account key on the FreeScout team user.
- * Outline access is whatever that key can see; no FreeScout group mapping.
+ * Named provider config + service-account key on the FreeScout team user.
  */
 class TeamConnection
 {
@@ -12,7 +11,7 @@ class TeamConnection
 
     /**
      * @param \App\User $team
-     * @return array{provider:string,api_key:string,draft_mode:string,draft_place_type:string,draft_place_id:string}|null
+     * @return array{provider_config_id:string,provider:string,base_url:string,api_key:string,draft_mode:string,draft_place_type:string,draft_place_id:string,settings_rev:string}|null
      */
     public static function get($team)
     {
@@ -23,10 +22,29 @@ class TeamConnection
         if (!is_array($meta)) {
             return null;
         }
-        $provider = isset($meta['provider']) ? (string) $meta['provider'] : '';
+
         $apiKey = self::decryptKey(isset($meta['api_key']) ? (string) $meta['api_key'] : '');
-        if ($provider === '' || $apiKey === '') {
+        if ($apiKey === '') {
             return null;
+        }
+
+        $configId = isset($meta['provider_config_id']) ? trim((string) $meta['provider_config_id']) : '';
+        $config = $configId !== '' ? ProviderConfigs::get($configId) : null;
+
+        // Legacy fallback: type-only team meta + global base URL (pre named providers).
+        if (!$config) {
+            $legacyType = isset($meta['provider']) ? strtolower(trim((string) $meta['provider'])) : '';
+            $legacyUrl = InstanceSettings::baseUrl();
+            if ($legacyType === '' || $legacyUrl === '' || !InstanceSettings::isValidBaseUrl($legacyUrl)) {
+                return null;
+            }
+            $config = [
+                'id' => '',
+                'label' => $legacyType,
+                'type' => $legacyType,
+                'base_url' => rtrim($legacyUrl, '/'),
+            ];
+            $configId = '';
         }
 
         $mode = isset($meta['draft_mode']) ? (string) $meta['draft_mode'] : '';
@@ -34,7 +52,9 @@ class TeamConnection
         $placeId = isset($meta['draft_place_id']) ? (string) $meta['draft_place_id'] : '';
 
         return [
-            'provider' => $provider,
+            'provider_config_id' => $configId !== '' ? $configId : (string) $config['id'],
+            'provider' => (string) $config['type'],
+            'base_url' => (string) $config['base_url'],
             'api_key' => $apiKey,
             'draft_mode' => DraftPlacement::isValidMode($mode) ? $mode : '',
             'draft_place_type' => $placeType,
@@ -45,12 +65,14 @@ class TeamConnection
 
     /**
      * @param \App\User $team
-     * @param array{provider:string,api_key?:string,draft_mode?:string,draft_place_type?:string,draft_place_id?:string} $data
+     * @param array{provider_config_id?:string,provider?:string,api_key?:string,draft_mode?:string,draft_place_type?:string,draft_place_id?:string} $data
      * @return true|string error code
      */
     public static function save($team, array $data)
     {
-        $provider = isset($data['provider']) ? trim((string) $data['provider']) : '';
+        $configId = isset($data['provider_config_id'])
+            ? trim((string) $data['provider_config_id'])
+            : (isset($data['provider']) ? trim((string) $data['provider']) : '');
         $apiKey = isset($data['api_key']) ? trim((string) $data['api_key']) : '';
 
         $existing = self::get($team);
@@ -58,11 +80,16 @@ class TeamConnection
             $apiKey = $existing['api_key'];
         }
 
-        if ($provider === '' || $apiKey === '') {
+        if ($configId === '' || $apiKey === '') {
             return 'incomplete';
         }
         if (InstanceSettings::looksLikeUrl($apiKey)) {
             return 'key_looks_like_url';
+        }
+
+        $config = ProviderConfigs::get($configId);
+        if (!$config) {
+            return 'unknown_provider_config';
         }
 
         $modeIn = array_key_exists('draft_mode', $data)
@@ -93,7 +120,8 @@ class TeamConnection
         }
 
         $team->setMeta(self::META_KEY, array_merge([
-            'provider' => $provider,
+            'provider_config_id' => $configId,
+            'provider' => $config['type'],
             'api_key' => self::sealKey($apiKey),
             'settings_rev' => (string) microtime(true),
         ], $draftMeta));
@@ -106,7 +134,7 @@ class TeamConnection
      * Public view of a connection without the API key.
      *
      * @param array|null $connection
-     * @return array{provider:string,has_key:bool,draft_mode:string,draft_place_type:string,draft_place_id:string}|null
+     * @return array{provider_config_id:string,provider:string,base_url:string,has_key:bool,draft_mode:string,draft_place_type:string,draft_place_id:string}|null
      */
     public static function publicView($connection)
     {
@@ -115,7 +143,9 @@ class TeamConnection
         }
 
         return [
+            'provider_config_id' => isset($connection['provider_config_id']) ? (string) $connection['provider_config_id'] : '',
             'provider' => $connection['provider'],
+            'base_url' => isset($connection['base_url']) ? (string) $connection['base_url'] : '',
             'has_key' => $connection['api_key'] !== '',
             'draft_mode' => isset($connection['draft_mode']) ? (string) $connection['draft_mode'] : '',
             'draft_place_type' => isset($connection['draft_place_type']) ? (string) $connection['draft_place_type'] : '',
@@ -123,10 +153,6 @@ class TeamConnection
         ];
     }
 
-    /**
-     * @param string $stored
-     * @return string
-     */
     /**
      * @param string $apiKey
      * @return string

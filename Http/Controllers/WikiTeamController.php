@@ -6,6 +6,7 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Modules\Wiki\Knowledge\ProviderRegistry;
 use Modules\Wiki\Support\InstanceSettings;
+use Modules\Wiki\Support\ProviderConfigs;
 use Modules\Wiki\Support\TeamAccess;
 use Modules\Wiki\Support\TeamConnection;
 
@@ -22,22 +23,29 @@ class WikiTeamController extends Controller
         if (class_exists('\Team') && method_exists('\Team', 'getTeams')) {
             foreach (\Team::getTeams() as $team) {
                 $connection = TeamConnection::get($team);
+                $public = TeamConnection::publicView($connection);
+                if ($public && !empty($public['provider_config_id'])) {
+                    $cfg = ProviderConfigs::get($public['provider_config_id']);
+                    if ($cfg) {
+                        $public['provider_label'] = $cfg['label'];
+                    }
+                }
                 $teams[] = [
                     'id' => (int) $team->id,
                     'name' => (string) $team->first_name,
-                    'connection' => TeamConnection::publicView($connection),
+                    'connection' => $public,
                 ];
             }
         }
 
         return view('wiki::teams.index', [
             'teams' => $teams,
-            'baseUrl' => InstanceSettings::baseUrl(),
+            'hasProviders' => count(ProviderConfigs::all()) > 0,
         ]);
     }
 
     /**
-     * Edit provider and service-account key for one team.
+     * Edit provider config and service-account key for one team.
      */
     public function edit($id)
     {
@@ -50,18 +58,35 @@ class WikiTeamController extends Controller
         /** @var ProviderRegistry $registry */
         $registry = app(ProviderRegistry::class);
         $connection = TeamConnection::get($team);
+        $providerNotes = [];
+        foreach ($registry->all() as $provider) {
+            $providerNotes[$provider->id()] = [
+                'beta' => method_exists($provider, 'isBeta') && $provider->isBeta(),
+                'note' => method_exists($provider, 'maturityNote') ? (string) $provider->maturityNote() : '',
+            ];
+        }
+
+        $configMeta = [];
+        foreach (ProviderConfigs::all() as $row) {
+            $configMeta[$row['id']] = [
+                'type' => $row['type'],
+                'base_url' => $row['base_url'],
+                'label' => $row['label'],
+            ];
+        }
 
         return view('wiki::teams.edit', [
             'team' => $team,
             'connection' => TeamConnection::publicView($connection),
-            'providers' => $registry->choices(),
-            'baseUrl' => InstanceSettings::baseUrl(),
+            'providers' => ProviderConfigs::choices($registry),
+            'configMeta' => $configMeta,
+            'providerNotes' => $providerNotes,
             'testUrl' => route('wiki.test'),
         ]);
     }
 
     /**
-     * Persist provider + API key. Incomplete saves are rejected.
+     * Persist provider config + API key. Incomplete saves are rejected.
      */
     public function save(Request $request, $id)
     {
@@ -71,24 +96,15 @@ class WikiTeamController extends Controller
             abort(404);
         }
 
-        /** @var ProviderRegistry $registry */
-        $registry = app(ProviderRegistry::class);
-        $baseUrl = InstanceSettings::baseUrl();
-        if ($baseUrl !== '' && !InstanceSettings::isValidBaseUrl($baseUrl)) {
-            return redirect()
-                ->route('wiki.teams.edit', ['id' => $id])
-                ->with('flash_error', __('Base URL must be an https URL with a host.'));
-        }
-
-        $provider = (string) $request->input('provider', '');
-        if (!$registry->get($provider)) {
+        $configId = (string) $request->input('provider_config_id', '');
+        if ($configId === '' || !ProviderConfigs::get($configId)) {
             return redirect()
                 ->route('wiki.teams.edit', ['id' => $id])
                 ->with('flash_error', __('Unknown provider.'));
         }
 
         $result = TeamConnection::save($team, [
-            'provider' => $provider,
+            'provider_config_id' => $configId,
             'api_key' => (string) $request->input('api_key', ''),
             'draft_mode' => (string) $request->input('draft_mode', ''),
             'draft_place_type' => (string) $request->input('draft_place_type', ''),
@@ -98,6 +114,7 @@ class WikiTeamController extends Controller
         if ($result !== true) {
             $messages = [
                 'incomplete' => __('Provider and API key are required.'),
+                'unknown_provider_config' => __('Unknown provider.'),
                 'fixed_requires_place' => __('Fixed draft mode needs a place id.'),
                 'invalid_mode' => __('Draft mode must be fixed or free.'),
                 'invalid_place' => __('Place type must be collection or document.'),
@@ -117,24 +134,35 @@ class WikiTeamController extends Controller
     }
 
     /**
-     * Probe base URL + team service-account key. Never echoes the key.
+     * Probe named provider config + team service-account key. Never echoes the key.
      */
     public function test(Request $request)
     {
         $this->authorizeAdmin();
 
-        $baseUrl = InstanceSettings::baseUrl();
-        if ($baseUrl === '') {
+        $configId = trim((string) $request->input('provider_config_id', ''));
+        $config = $configId !== '' ? ProviderConfigs::get($configId) : null;
+        if (!$config) {
+            $teamId = (int) $request->input('team_id', 0);
+            $team = $teamId ? $this->findTeam($teamId) : null;
+            $connection = $team ? TeamConnection::get($team) : null;
+            if ($connection && !empty($connection['provider_config_id'])) {
+                $config = ProviderConfigs::get($connection['provider_config_id']);
+            }
+        }
+
+        if (!$config) {
             return response()->json(TeamAccess::scrubSecrets([
                 'status' => 'error',
-                'msg' => __('Set the wiki base URL under Manage → Settings → Wiki first.'),
+                'msg' => __('Create a knowledge provider under Manage → Settings → Wiki first.'),
             ]));
         }
 
-        if (!preg_match('#^https://#i', $baseUrl)) {
+        $baseUrl = (string) $config['base_url'];
+        if ($baseUrl === '' || !InstanceSettings::isValidBaseUrl($baseUrl)) {
             return response()->json(TeamAccess::scrubSecrets([
                 'status' => 'error',
-                'msg' => __('Base URL must start with https://'),
+                'msg' => __('Base URL must be an https URL with a host.'),
             ]));
         }
 
@@ -160,7 +188,7 @@ class WikiTeamController extends Controller
             ]));
         }
 
-        $providerId = (string) $request->input('provider', 'outline');
+        $providerId = (string) $config['type'];
         /** @var ProviderRegistry $registry */
         $registry = app(ProviderRegistry::class);
         $provider = $registry->get($providerId);

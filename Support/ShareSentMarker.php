@@ -30,17 +30,53 @@ class ShareSentMarker
             return;
         }
 
-        $baseUrl = InstanceSettings::baseUrl();
-        if (!InstanceSettings::isValidBaseUrl($baseUrl)) {
+        $baseUrls = self::baseUrlsForConversation($conversation);
+        if (!$baseUrls) {
             return;
         }
 
-        $candidates = self::extractCandidates($body, $baseUrl, WikiLink::forConversation((int) $conversation->id));
-        if (!$candidates) {
+        $links = WikiLink::forConversation((int) $conversation->id);
+        $merged = [];
+        $seen = [];
+        foreach ($baseUrls as $baseUrl) {
+            foreach (self::extractCandidates($body, $baseUrl, $links) as $cand) {
+                $u = $cand['url'];
+                if (isset($seen[$u])) {
+                    continue;
+                }
+                $seen[$u] = true;
+                $merged[] = $cand;
+            }
+        }
+        if (!$merged) {
             return;
         }
 
-        WikiShareSend::markUrlsInBody((int) $conversation->id, $body, $candidates);
+        WikiShareSend::markUrlsInBody((int) $conversation->id, $body, $merged);
+    }
+
+    /**
+     * HTTPS base URLs from mailbox teams' provider configs.
+     *
+     * @param \App\Conversation $conversation
+     * @return array<int, string>
+     */
+    protected static function baseUrlsForConversation($conversation)
+    {
+        $urls = [];
+        $mailbox = isset($conversation->mailbox) ? $conversation->mailbox : null;
+        foreach (InboundSearch::teamsForMailbox($mailbox) as $team) {
+            $connection = TeamConnection::get($team);
+            if (!$connection) {
+                continue;
+            }
+            $u = isset($connection['base_url']) ? (string) $connection['base_url'] : '';
+            if ($u !== '' && InstanceSettings::isValidBaseUrl($u)) {
+                $urls[$u] = true;
+            }
+        }
+
+        return array_keys($urls);
     }
 
     /**

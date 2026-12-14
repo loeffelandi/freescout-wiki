@@ -42,6 +42,15 @@ class FakeProvider implements KnowledgeProvider
     /** @var bool */
     public $canShare = true;
 
+    /** @var bool */
+    public $shareExpiry = true;
+
+    /** @var bool */
+    public $beta = false;
+
+    /** @var string */
+    public $note = '';
+
     /** @var array<int, array{id:string,document_id:string,url:string,published:bool,expires_at:?string,allow_indexing:bool}> */
     public $shares = [];
 
@@ -58,6 +67,21 @@ class FakeProvider implements KnowledgeProvider
     public function supportsCustomerLink()
     {
         return $this->canShare;
+    }
+
+    public function supportsShareExpiry()
+    {
+        return (bool) $this->shareExpiry;
+    }
+
+    public function isBeta()
+    {
+        return (bool) $this->beta;
+    }
+
+    public function maturityNote()
+    {
+        return (string) $this->note;
     }
 
     public function testConnection($baseUrl, #[\SensitiveParameter] $apiKey)
@@ -145,6 +169,28 @@ class FakeProvider implements KnowledgeProvider
         return false;
     }
 
+    public function supportsUnpublishedDraft()
+    {
+        return true;
+    }
+
+    public function draftEditorSpec()
+    {
+        return [
+            'flavor' => 'gfm',
+            'content_format' => 'markdown',
+            'features' => [
+                'headings' => true,
+                'strikethrough' => true,
+                'tables' => true,
+                'blockquote' => true,
+                'code_block' => true,
+                'hr' => true,
+                'links' => true,
+            ],
+        ];
+    }
+
     public function createDraft($baseUrl, #[\SensitiveParameter] $teamApiKey, array $draft)
     {
         $id = 'draft-'.(count($this->createdDrafts) + 1);
@@ -152,7 +198,7 @@ class FakeProvider implements KnowledgeProvider
             'id' => $id,
             'title' => (string) $draft['title'],
             'url' => '/doc/'.$id,
-            'publish' => false,
+            'publish' => !empty($draft['publish']),
             'collection_id' => isset($draft['collection_id']) ? $draft['collection_id'] : null,
             'parent_document_id' => isset($draft['parent_document_id']) ? $draft['parent_document_id'] : null,
             'text' => (string) $draft['text'],
@@ -208,15 +254,18 @@ class FakeProvider implements KnowledgeProvider
                 'error' => 'unsupported',
             ];
         }
-        $days = isset($options['days']) ? (int) $options['days'] : 7;
-        if ($days < 1 || $days > 7) {
-            return [
-                'error' => 'invalid_days',
-            ];
-        }
 
         $documentId = (string) $documentId;
-        $expires = gmdate('Y-m-d\TH:i:s\Z', time() + ($days * 86400));
+        $expires = null;
+        if ($this->supportsShareExpiry()) {
+            $days = isset($options['days']) ? (int) $options['days'] : 7;
+            if ($days < 1 || $days > 7) {
+                return [
+                    'error' => 'invalid_days',
+                ];
+            }
+            $expires = gmdate('Y-m-d\TH:i:s\Z', time() + ($days * 86400));
+        }
 
         // Same document + key → rewrite existing share (Outline findOrCreate).
         foreach ($this->shares as $i => $share) {

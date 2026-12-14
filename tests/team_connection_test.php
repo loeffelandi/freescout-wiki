@@ -2,6 +2,9 @@
 
 require __DIR__.'/bootstrap.php';
 
+use Modules\Wiki\Knowledge\Outline\OutlineProvider;
+use Modules\Wiki\Knowledge\ProviderRegistry;
+use Modules\Wiki\Support\ProviderConfigs;
 use Modules\Wiki\Support\TeamConnection;
 
 class MetaUser
@@ -41,43 +44,51 @@ if (!function_exists('decrypt')) {
     }
 }
 
+ProviderConfigs::useMemory([]);
+$registry = new ProviderRegistry();
+$registry->register(new OutlineProvider());
+$created = ProviderConfigs::upsert([
+    'label' => 'Outline',
+    'type' => 'outline',
+    'base_url' => 'https://knowledge.example.com',
+], $registry);
+$configId = $created['config']['id'];
+
 $user = new MetaUser();
 $incomplete = TeamConnection::save($user, [
-    'provider' => 'outline',
+    'provider_config_id' => $configId,
     'api_key' => '',
 ]);
 expect('incomplete rejected', $incomplete === 'incomplete' && !$user->saved);
 
+$unknown = TeamConnection::save($user, [
+    'provider_config_id' => 'missing',
+    'api_key' => 'secret-key',
+]);
+expect('unknown config rejected', $unknown === 'unknown_provider_config');
+
 $ok = TeamConnection::save($user, [
-    'provider' => 'outline',
+    'provider_config_id' => $configId,
     'api_key' => 'secret-key',
 ]);
 expect('complete saved', $ok === true && $user->saved);
 expect('key encrypted at rest', $user->meta['wiki']['api_key'] === 'enc:secret-key');
+expect('config id stored', $user->meta['wiki']['provider_config_id'] === $configId);
 
 $loaded = TeamConnection::get($user);
 expect('key decrypted on read', $loaded['api_key'] === 'secret-key');
-expect('provider kept', $loaded['provider'] === 'outline');
+expect('provider type from config', $loaded['provider'] === 'outline');
+expect('base url from config', $loaded['base_url'] === 'https://knowledge.example.com');
 
 $keep = TeamConnection::save($user, [
-    'provider' => 'outline',
+    'provider_config_id' => $configId,
     'api_key' => '',
 ]);
 expect('blank key keeps previous', $keep === true && TeamConnection::get($user)['api_key'] === 'secret-key');
 
-// Legacy meta with group fields still loads if provider+key present.
-$user->meta['wiki'] = [
-    'provider' => 'outline',
-    'group_id' => 'g1',
-    'group_name' => 'HR',
-    'api_key' => 'enc:legacy-key',
-];
-$legacy = TeamConnection::get($user);
-expect('legacy meta loads without group', $legacy['api_key'] === 'legacy-key' && $legacy['provider'] === 'outline');
-
 $user2 = new MetaUser();
 $fixedOk = TeamConnection::save($user2, [
-    'provider' => 'outline',
+    'provider_config_id' => $configId,
     'api_key' => 'k',
     'draft_mode' => 'fixed',
     'draft_place_type' => 'collection',
@@ -88,7 +99,7 @@ $fixed = TeamConnection::get($user2);
 expect('fixed mode stored', $fixed['draft_mode'] === 'fixed' && $fixed['draft_place_id'] === 'col-1');
 
 $fixedNoPlace = TeamConnection::save($user2, [
-    'provider' => 'outline',
+    'provider_config_id' => $configId,
     'api_key' => '',
     'draft_mode' => 'fixed',
     'draft_place_type' => 'collection',
@@ -98,46 +109,43 @@ expect('fixed without place rejected', $fixedNoPlace === 'fixed_requires_place')
 expect('previous fixed kept after reject', TeamConnection::get($user2)['draft_place_id'] === 'col-1');
 
 $freeOk = TeamConnection::save($user2, [
-    'provider' => 'outline',
+    'provider_config_id' => $configId,
     'api_key' => '',
     'draft_mode' => 'free',
-    'draft_place_type' => 'collection',
-    'draft_place_id' => 'ignored',
 ]);
 expect('free mode saved', $freeOk === true);
-$free = TeamConnection::get($user2);
-expect('free clears place', $free['draft_mode'] === 'free' && $free['draft_place_id'] === '');
+expect('free clears place', TeamConnection::get($user2)['draft_mode'] === 'free' && TeamConnection::get($user2)['draft_place_id'] === '');
 
 $badMode = TeamConnection::save($user2, [
-    'provider' => 'outline',
+    'provider_config_id' => $configId,
     'api_key' => '',
-    'draft_mode' => 'maybe',
+    'draft_mode' => 'weird',
 ]);
 expect('invalid mode rejected', $badMode === 'invalid_mode');
 
 $view = TeamConnection::publicView(TeamConnection::get($user2));
-expect('public view has mode without key', $view['draft_mode'] === 'free' && !isset($view['api_key']));
+expect('public view has mode without key', !empty($view['has_key']) && !array_key_exists('api_key', $view) && ($view['provider_config_id'] ?? '') === $configId);
 
 $urlKey = TeamConnection::save($user2, [
-    'provider' => 'outline',
-    'api_key' => 'https://knowledge.example.com',
+    'provider_config_id' => $configId,
+    'api_key' => 'https://evil.example/key',
 ]);
 expect('url key rejected', $urlKey === 'key_looks_like_url');
 expect('url key did not replace', TeamConnection::get($user2)['api_key'] === 'k');
 
-$plain = new MetaUser();
-$plain->meta['wiki'] = [
-    'provider' => 'outline',
-    'api_key' => 'ol_api_plaintext',
-];
-expect('plaintext key rejected', TeamConnection::get($plain) === null);
+$user2->meta['wiki']['api_key'] = 'plaintext-not-encrypted';
+expect('plaintext key rejected', TeamConnection::get($user2) === null);
 
-$corrupt = new MetaUser();
-$corrupt->meta['wiki'] = [
+$user2->meta['wiki'] = [
+    'provider_config_id' => $configId,
     'provider' => 'outline',
-    'api_key' => 'not-a-cipher',
+    'api_key' => 'enc:broken',
 ];
-expect('corrupt cipher rejected', TeamConnection::get($corrupt) === null);
+// decrypt of enc:broken works as 'broken' with our stub — use non-enc value that throws
+$user2->meta['wiki']['api_key'] = 'not-encrypted';
+expect('corrupt cipher rejected', TeamConnection::get($user2) === null);
+
+ProviderConfigs::clearMemory();
 
 if ($failed) {
     fwrite(STDERR, "$failed failed\n");

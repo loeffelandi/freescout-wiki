@@ -65,6 +65,14 @@ $noShare->canShare = false;
 $unsupported = CustomerShare::resolve($noShare, 'https://wiki.example', 'k', 'doc-1', ['create' => true, 'days' => 7]);
 expect('unsupported provider', ($unsupported['error'] ?? '') === 'unsupported');
 
+$noExpiry = new FakeProvider();
+$noExpiry->shareExpiry = false;
+$lookupNoExpiry = CustomerShare::resolve($noExpiry, 'https://wiki.example', 'k', 'doc-ne', ['create' => false]);
+expect('needs create without expiry flag', !empty($lookupNoExpiry['needs_create']) && ($lookupNoExpiry['share_expiry'] ?? true) === false);
+$createdNoExpiry = CustomerShare::resolve($noExpiry, 'https://wiki.example', 'k', 'doc-ne', ['create' => true]);
+expect('create without days when no expiry', !empty($createdNoExpiry['ok']) && array_key_exists('expires_at', $createdNoExpiry) && $createdNoExpiry['expires_at'] === null);
+expect('no expiry share url', !empty($createdNoExpiry['url']));
+
 expect('body contains url', CustomerShare::bodyContainsUrl('<a href="'.$firstUrl.'">x</a>', $firstUrl));
 expect('body missing url', !CustomerShare::bodyContainsUrl('<p>hi</p>', $firstUrl));
 
@@ -132,10 +140,10 @@ $multiRegistry->register(new OutlineProvider($multiHttp));
 $multiRes = CustomerShareAction::resolveForConnections(
     $multiRegistry,
     [
-        ['team_id' => 1, 'provider' => 'outline', 'api_key' => 'key-team-a'],
-        ['team_id' => 2, 'provider' => 'outline', 'api_key' => 'key-team-b'],
+        ['team_id' => 1, 'provider' => 'outline', 'api_key' => 'key-team-a', 'base_url' => 'https://wiki.example'],
+        ['team_id' => 2, 'provider' => 'outline', 'api_key' => 'key-team-b', 'base_url' => 'https://wiki.example'],
     ],
-    'https://wiki.example',
+    '',
     'doc-b',
     ['create' => false]
 );

@@ -43,7 +43,11 @@ class ProviderRegistry
     {
         $out = [];
         foreach ($this->providers as $id => $provider) {
-            $out[$id] = $provider->label();
+            $label = $provider->label();
+            if (method_exists($provider, 'isBeta') && $provider->isBeta()) {
+                $label .= ' (Beta)';
+            }
+            $out[$id] = $label;
         }
 
         return $out;

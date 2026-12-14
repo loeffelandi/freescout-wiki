@@ -10,6 +10,10 @@ Löst die Festlegung auf einen späteren zweiten Provider in [6. Eigenes Modul, 
 
 Amends [6. Eigenes Modul, Outline zuerst](0006-eigenes-modul-outline-zuerst.md)
 
+Amended by [15. Beta-Provider ungetestet aus API-Doku](0015-beta-provider-ungetestet-aus-api-doku.md)
+
+Amended by [16. Named Providers Base-URL pro Eintrag](0016-named-providers-base-url-pro-eintrag.md)
+
 ## Kontext
 
 Das Modul soll verschiedene Open-Source-Wissensbasen anbinden. Outline ist die erste, weil sie hier läuft und sich testen lässt. Die Ticket-Oberfläche darf davon nicht abhängen.

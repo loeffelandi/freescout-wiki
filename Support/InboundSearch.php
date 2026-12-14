@@ -24,11 +24,6 @@ class InboundSearch
             return;
         }
 
-        $baseUrl = InstanceSettings::baseUrl();
-        if (!InstanceSettings::isValidBaseUrl($baseUrl)) {
-            return;
-        }
-
         $body = (string) ($thread->body ?: '');
         $query = SearchQuery::fromMail((string) $conversation->subject, $body);
         if ($query === '') {
@@ -42,6 +37,10 @@ class InboundSearch
         foreach (self::teamsForMailbox($mailbox) as $team) {
             $connection = TeamConnection::get($team);
             if (!$connection) {
+                continue;
+            }
+            $baseUrl = isset($connection['base_url']) ? (string) $connection['base_url'] : '';
+            if (!InstanceSettings::isValidBaseUrl($baseUrl)) {
                 continue;
             }
             if (WikiSearchCache::alreadySearched((int) $conversation->id, (int) $team->id, (int) $thread->id)) {

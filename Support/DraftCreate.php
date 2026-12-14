@@ -11,20 +11,55 @@ use Modules\Wiki\Knowledge\ProviderRegistry;
 class DraftCreate
 {
     /**
+     * Build default prefill title, markdown text, and safe HTML for a ticket draft.
+     *
+     * @param \App\Conversation $conversation
+     * @param object|null $provider KnowledgeProvider instance
+     * @return array{title:string,text:string,html:string}
+     */
+    public static function prefill($conversation, $provider = null)
+    {
+        $thread = TicketPanel::latestCustomerThread($conversation);
+        $mailBody = $thread ? (string) $thread->body : '';
+        $title = DraftPlacement::draftTitle((string) $conversation->subject);
+        $ticketUrl = method_exists($conversation, 'url') ? (string) $conversation->url() : '';
+        $customerEmail = (string) $conversation->customer_email;
+        $text = DraftPlacement::draftText($ticketUrl, $customerEmail, $mailBody);
+        $html = '';
+        if ($provider && method_exists($provider, 'renderHtml')) {
+            $html = (string) $provider->renderHtml($text);
+        } else {
+            $html = '<p>'.nl2br(htmlspecialchars($text, ENT_QUOTES, 'UTF-8'), false).'</p>';
+        }
+
+        return [
+            'title' => $title,
+            'text' => $text,
+            'html' => $html,
+        ];
+    }
+
+    /**
      * @param \App\User $user
      * @param \App\Conversation $conversation
      * @param int $teamId
      * @param string|null $placeType for free mode
      * @param string|null $placeId for free mode
-     * @return array{ok:bool, link?:array, error?:string, msg?:string}
+     * @param string|null $customTitle optional user-edited title
+     * @param string|null $customText optional user-edited markdown body
+     * @param bool $publish true to publish immediately, false to keep as unpublished draft
+     * @return array{ok:bool, link?:array, publish?:bool, error?:string, msg?:string}
      */
-    public static function run($user, $conversation, $teamId, $placeType = null, $placeId = null)
-    {
-        $baseUrl = InstanceSettings::baseUrl();
-        if ($baseUrl === '') {
-            return ['ok' => false, 'error' => 'no_connection', 'msg' => 'no_connection'];
-        }
-
+    public static function run(
+        $user,
+        $conversation,
+        $teamId,
+        $placeType = null,
+        $placeId = null,
+        $customTitle = null,
+        $customText = null,
+        $publish = false
+    ) {
         $access = new TeamAccess(app(ProviderRegistry::class));
         $connection = null;
         foreach ($access->connectionsForUser($user) as $row) {
@@ -44,6 +79,11 @@ class DraftCreate
         }
         if (!$connection) {
             return ['ok' => false, 'error' => 'no_access', 'msg' => 'no_access'];
+        }
+
+        $baseUrl = !empty($connection['base_url']) ? (string) $connection['base_url'] : InstanceSettings::baseUrl();
+        if ($baseUrl === '' || !InstanceSettings::isValidBaseUrl($baseUrl)) {
+            return ['ok' => false, 'error' => 'no_connection', 'msg' => 'no_connection'];
         }
 
         /** @var ProviderRegistry $registry */
@@ -92,18 +132,28 @@ class DraftCreate
         $collectionId = $resolved['collection_id'];
         $parentDocumentId = $resolved['parent_document_id'];
 
-        $thread = TicketPanel::latestCustomerThread($conversation);
-        $mailBody = $thread ? (string) $thread->body : '';
-        $title = DraftPlacement::draftTitle((string) $conversation->subject);
-        $ticketUrl = method_exists($conversation, 'url') ? (string) $conversation->url() : '';
-        $customerEmail = (string) $conversation->customer_email;
-        $text = DraftPlacement::draftText($ticketUrl, $customerEmail, $mailBody);
+        $prefill = self::prefill($conversation);
+        $titleInput = $customTitle !== null ? trim((string) $customTitle) : '';
+        if ($titleInput !== '') {
+            $title = function_exists('mb_substr')
+                ? mb_substr($titleInput, 0, 255, 'UTF-8')
+                : substr($titleInput, 0, 255);
+        } else {
+            $title = $prefill['title'];
+        }
+        $text = $customText !== null ? (string) $customText : $prefill['text'];
+        $spec = method_exists($provider, 'draftEditorSpec') ? $provider->draftEditorSpec() : [];
+        $contentFormat = isset($spec['content_format']) ? (string) $spec['content_format'] : 'markdown';
+        $policy = InstanceSettings::draftPublishPolicy($connection['provider'], $provider);
+        $shouldPublish = InstanceSettings::resolvePublishFlag($policy, (bool) $publish);
 
         $result = $provider->createDraft($baseUrl, $connection['api_key'], [
             'title' => $title,
             'text' => $text,
+            'content_format' => $contentFormat,
             'collection_id' => $collectionId,
             'parent_document_id' => $parentDocumentId,
+            'publish' => $shouldPublish,
         ]);
         if (isset($result['error'])) {
             return [
@@ -129,6 +179,7 @@ class DraftCreate
 
         return [
             'ok' => true,
+            'publish' => $shouldPublish,
             'link' => [
                 'id' => (int) $link->id,
                 'provider' => (string) $link->provider,

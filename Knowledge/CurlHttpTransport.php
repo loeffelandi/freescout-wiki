@@ -3,7 +3,7 @@
 namespace Modules\Wiki\Knowledge;
 
 /**
- * Server-side HTTPS JSON POST with Bearer auth.
+ * Server-side HTTPS JSON transport with configurable Authorization.
  */
 class CurlHttpTransport implements HttpTransport
 {
@@ -11,6 +11,14 @@ class CurlHttpTransport implements HttpTransport
      * {@inheritdoc}
      */
     public function postJson($url, #[\SensitiveParameter] $apiKey, array $body)
+    {
+        return $this->requestJson('POST', $url, 'Bearer '.$apiKey, $body);
+    }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function requestJson($method, $url, #[\SensitiveParameter] $authorizationHeader, $body = null)
     {
         $url = trim((string) $url);
         if (!preg_match('#^https://#i', $url)) {
@@ -22,14 +30,28 @@ class CurlHttpTransport implements HttpTransport
             ];
         }
 
-        $payload = json_encode($body);
-        if ($payload === false) {
-            return [
-                'status' => 0,
-                'body' => null,
-                'raw' => '',
-                'error' => 'json_encode_failed',
-            ];
+        $method = strtoupper(trim((string) $method));
+        if ($method === '') {
+            $method = 'GET';
+        }
+
+        $headers = [
+            'Accept: application/json',
+            'Authorization: '.$authorizationHeader,
+        ];
+
+        $payload = null;
+        if ($body !== null) {
+            $payload = json_encode($body);
+            if ($payload === false) {
+                return [
+                    'status' => 0,
+                    'body' => null,
+                    'raw' => '',
+                    'error' => 'json_encode_failed',
+                ];
+            }
+            $headers[] = 'Content-Type: application/json';
         }
 
         $ch = curl_init($url);
@@ -42,22 +64,22 @@ class CurlHttpTransport implements HttpTransport
             ];
         }
 
-        curl_setopt_array($ch, [
-            CURLOPT_POST => true,
+        $opts = [
+            CURLOPT_CUSTOMREQUEST => $method,
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_HTTPHEADER => [
-                'Content-Type: application/json',
-                'Accept: application/json',
-                'Authorization: Bearer '.$apiKey,
-            ],
-            CURLOPT_POSTFIELDS => $payload,
+            CURLOPT_HTTPHEADER => $headers,
             CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
             CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTPS,
             CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_MAXREDIRS => 0,
             CURLOPT_CONNECTTIMEOUT => 5,
             CURLOPT_TIMEOUT => 10,
-        ]);
+        ];
+        if ($payload !== null) {
+            $opts[CURLOPT_POSTFIELDS] = $payload;
+        }
+
+        curl_setopt_array($ch, $opts);
 
         $raw = curl_exec($ch);
         $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);

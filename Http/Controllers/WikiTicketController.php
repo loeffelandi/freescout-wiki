@@ -18,6 +18,8 @@ use Modules\Wiki\Support\OutlineUrl;
 use Modules\Wiki\Support\TeamAccess;
 use Modules\Wiki\Support\TeamConnection;
 use Modules\Wiki\Support\TicketPanel;
+use Modules\Wiki\Support\WikiAsk;
+use Modules\Wiki\Knowledge\CurlHttpTransport;
 
 class WikiTicketController extends Controller
 {
@@ -82,7 +84,8 @@ class WikiTicketController extends Controller
             ]), 403);
         }
 
-        $baseUrl = InstanceSettings::baseUrl();
+        $connections = $access->readConnections($user, $teamId, $providerId);
+        $baseUrl = !empty($connections[0]['base_url']) ? (string) $connections[0]['base_url'] : '';
         $result = $access->readFirst($user, $baseUrl, $provider, $teamId, $providerId, $documentId);
         if (isset($result['error'])) {
             return response()->json(TeamAccess::scrubSecrets([
@@ -117,12 +120,15 @@ class WikiTicketController extends Controller
         $conversation = $this->conversationOrFail($request);
         /** @var ProviderRegistry $registry */
         $registry = app(ProviderRegistry::class);
+        $providerIn = (string) $request->input('provider', '');
+        $teamIn = (int) $request->input('team_id', 0);
+        $baseUrl = self::baseUrlForUserProvider(auth()->user(), $providerIn, $teamIn);
         $normalized = LinkInput::normalize(
-            (string) $request->input('provider', ''),
+            $providerIn,
             (string) $request->input('document_id', ''),
             (string) $request->input('title', ''),
             (string) $request->input('url', ''),
-            InstanceSettings::baseUrl(),
+            $baseUrl,
             $registry->choices()
         );
         if (!is_array($normalized)) {
@@ -199,11 +205,11 @@ class WikiTicketController extends Controller
                 'invalid_base_url' => __('Base URL must be an https URL with a host.'),
                 'https_required' => __('Base URL must be an https URL with a host.'),
                 'invalid_share_url' => __('Could not prepare customer link.'),
+                'share_failed' => __('Could not create share.'),
+                'share_publish_failed' => __('Could not publish share.'),
                 'share_forbidden' => __('Cannot create a new share with this key.'),
                 'http_403' => __('Cannot create a new share with this key.'),
                 'authorization_error' => __('Cannot create a new share with this key.'),
-                'share_failed' => __('Could not create share.'),
-                'share_publish_failed' => __('Could not publish share.'),
             ];
             $msg = isset($messages[$code])
                 ? $messages[$code]
@@ -221,6 +227,7 @@ class WikiTicketController extends Controller
                 'status' => 'success',
                 'needs_create' => true,
                 'can_create' => !empty($result['can_create']),
+                'share_expiry' => array_key_exists('share_expiry', $result) ? (bool) $result['share_expiry'] : true,
                 'default_days' => CustomerShare::DAYS_DEFAULT,
                 'provider' => $result['provider'] ?? '',
                 'team_id' => $result['team_id'] ?? 0,
@@ -230,7 +237,11 @@ class WikiTicketController extends Controller
 
         /** @var ProviderRegistry $registry */
         $registry = app(ProviderRegistry::class);
-        $baseUrl = InstanceSettings::baseUrl();
+        $baseUrl = self::baseUrlForUserProvider(
+            auth()->user(),
+            (string) ($result['provider'] ?? ''),
+            (int) ($result['team_id'] ?? 0)
+        );
         $shareUrl = OutlineUrl::sanitizeStoredUrl($baseUrl, (string) ($result['url'] ?? ''));
         if ($shareUrl === '' || !OutlineUrl::sameOrigin($baseUrl, $shareUrl)) {
             return response()->json(TeamAccess::scrubSecrets([
@@ -304,16 +315,32 @@ class WikiTicketController extends Controller
             ]), 403);
         }
 
+        $provider = $resolved['provider'];
+        $publishPolicy = InstanceSettings::draftPublishPolicy($resolved['connection']['provider'], $provider);
+        $editorSpec = method_exists($provider, 'draftEditorSpec') ? $provider->draftEditorSpec() : [
+            'flavor' => 'gfm',
+            'content_format' => 'markdown',
+            'features' => [],
+        ];
+        $prefill = DraftCreate::prefill($conversation, $provider);
         if ($resolved['connection']['draft_mode'] !== DraftPlacement::MODE_FREE) {
             return response()->json(TeamAccess::scrubSecrets([
-                'status' => 'error',
-                'msg' => __('Tree only in free draft mode.'),
+                'status' => 'success',
+                'mode' => (string) $resolved['connection']['draft_mode'],
+                'publish_policy' => $publishPolicy,
+                'editor_spec' => $editorSpec,
                 'nodes' => [],
+                'prefill' => $prefill,
             ]));
         }
 
-        $provider = $resolved['provider'];
-        $tree = $provider->writableTree(InstanceSettings::baseUrl(), $resolved['connection']['api_key']);
+        $baseUrl = !empty($resolved['connection']['base_url'])
+            ? (string) $resolved['connection']['base_url']
+            : InstanceSettings::baseUrl();
+        $tree = $provider->writableTree(
+            $baseUrl,
+            $resolved['connection']['api_key']
+        );
         if (!empty($tree['error'])) {
             return response()->json(TeamAccess::scrubSecrets([
                 'status' => 'error',
@@ -324,23 +351,34 @@ class WikiTicketController extends Controller
 
         return response()->json(TeamAccess::scrubSecrets([
             'status' => 'success',
+            'mode' => DraftPlacement::MODE_FREE,
+            'publish_policy' => $publishPolicy,
+            'editor_spec' => $editorSpec,
             'nodes' => $tree['nodes'],
+            'prefill' => $prefill,
         ]));
     }
 
     /**
-     * Create an unpublished draft for the ticket.
+     * Create a draft or published document for the ticket.
      */
     public function draftCreate(Request $request)
     {
         $conversation = $this->conversationOrFail($request);
         $user = auth()->user();
+        $customTitle = $request->has('title') ? (string) $request->input('title') : null;
+        $customText = $request->has('text') ? (string) $request->input('text') : null;
+        $publish = filter_var($request->input('publish', false), FILTER_VALIDATE_BOOLEAN);
+
         $result = DraftCreate::run(
             $user,
             $conversation,
             (int) $request->input('team_id', 0),
             $request->input('place_type'),
-            $request->input('place_id')
+            $request->input('place_id'),
+            $customTitle,
+            $customText,
+            $publish
         );
 
         if (empty($result['ok'])) {
@@ -364,7 +402,117 @@ class WikiTicketController extends Controller
 
         return response()->json(TeamAccess::scrubSecrets([
             'status' => 'success',
+            'publish' => !empty($result['publish']),
             'link' => $result['link'],
+        ]));
+    }
+
+    /**
+     * Optional wiki-ask: rewrite question, search, answer from hits only.
+     */
+    public function ask(Request $request)
+    {
+        $conversation = $this->conversationOrFail($request);
+        $user = auth()->user();
+        if (!InstanceSettings::hasAiEndpoint()) {
+            return response()->json(TeamAccess::scrubSecrets([
+                'status' => 'error',
+                'msg' => __('AI endpoint is not configured.'),
+                'error' => 'ai_disabled',
+            ]));
+        }
+
+        $question = trim((string) $request->input('question', ''));
+        if ($question === '') {
+            return response()->json(TeamAccess::scrubSecrets([
+                'status' => 'error',
+                'msg' => __('Question required.'),
+                'error' => 'missing_question',
+            ]));
+        }
+
+        $endpoint = InstanceSettings::aiEndpoint();
+        $apiKey = InstanceSettings::aiApiKey();
+        $model = InstanceSettings::aiModel();
+        $http = new CurlHttpTransport();
+
+        $rewrite = WikiAsk::rewriteQuery($http, $endpoint, $apiKey, $model, $question);
+        if (isset($rewrite['error'])) {
+            return response()->json(TeamAccess::scrubSecrets([
+                'status' => 'error',
+                'msg' => __('Could not reach the AI endpoint.'),
+                'error' => (string) $rewrite['error'],
+            ]));
+        }
+
+        $searchQuery = (string) $rewrite['query'];
+        $search = TicketPanel::searchNow($user, $conversation, $searchQuery, false);
+        $hits = isset($search['hits']) && is_array($search['hits']) ? $search['hits'] : [];
+
+        if (!$hits) {
+            return response()->json(TeamAccess::scrubSecrets(array_merge([
+                'status' => 'success',
+                'answer' => WikiAsk::nothingFoundMessage(),
+                'sources' => [],
+                'empty' => true,
+                'search_query' => $searchQuery,
+            ], $search)));
+        }
+
+        $completion = WikiAsk::completeAnswer($http, $endpoint, $apiKey, $model, $question, $hits);
+        if (isset($completion['error'])) {
+            return response()->json(TeamAccess::scrubSecrets(array_merge([
+                'status' => 'error',
+                'msg' => __('Could not reach the AI endpoint.'),
+                'error' => (string) $completion['error'],
+                'search_query' => $searchQuery,
+            ], $search)));
+        }
+
+        return response()->json(TeamAccess::scrubSecrets(array_merge([
+            'status' => 'success',
+            'answer' => (string) $completion['answer'],
+            'sources' => WikiAsk::sourceList($hits),
+            'empty' => false,
+            'search_query' => $searchQuery,
+        ], $search)));
+    }
+
+    /**
+     * Persist a wiki-ask answer as an internal note (never a customer reply).
+     */
+    public function askNote(Request $request)
+    {
+        $conversation = $this->conversationOrFail($request);
+        $user = auth()->user();
+        if (!InstanceSettings::hasAiEndpoint()) {
+            return response()->json(TeamAccess::scrubSecrets([
+                'status' => 'error',
+                'msg' => __('AI endpoint is not configured.'),
+                'error' => 'ai_disabled',
+            ]));
+        }
+
+        $answer = trim((string) $request->input('answer', ''));
+        if ($answer === '') {
+            return response()->json(TeamAccess::scrubSecrets([
+                'status' => 'error',
+                'msg' => __('Answer required.'),
+                'error' => 'missing_answer',
+            ]));
+        }
+
+        $sources = $request->input('sources', []);
+        if (!is_array($sources)) {
+            $sources = [];
+        }
+        $body = WikiAsk::noteHtml($answer, $sources);
+        $conversation->createUserThread($user, $body, [
+            'type' => Thread::TYPE_NOTE,
+        ]);
+
+        return response()->json(TeamAccess::scrubSecrets([
+            'status' => 'success',
         ]));
     }
 
@@ -403,7 +551,7 @@ class WikiTicketController extends Controller
                 $documentId,
                 $title,
                 (string) $request->input('url', ''),
-                InstanceSettings::baseUrl(),
+                self::baseUrlForUserProvider($user, $provider !== '' ? $provider : 'outline', $teamId),
                 $registry->choices()
             );
             if (!is_array($normalized)) {
@@ -449,6 +597,37 @@ class WikiTicketController extends Controller
         }
 
         return $conversation;
+    }
+
+    /**
+     * Resolve HTTPS base URL for a user's provider connection.
+     *
+     * @param mixed $user
+     * @param string $providerId
+     * @param int $teamId
+     * @return string
+     */
+    protected static function baseUrlForUserProvider($user, $providerId, $teamId = 0)
+    {
+        $access = new TeamAccess(app(ProviderRegistry::class));
+        $providerId = trim((string) $providerId);
+        if ($providerId !== '') {
+            foreach ($access->readConnections($user, $teamId, $providerId) as $row) {
+                if (!empty($row['base_url']) && InstanceSettings::isValidBaseUrl($row['base_url'])) {
+                    return (string) $row['base_url'];
+                }
+            }
+        }
+        foreach ($access->connectionsForUser($user) as $row) {
+            if ((int) $teamId > 0 && (int) $row['team_id'] !== (int) $teamId) {
+                continue;
+            }
+            if (!empty($row['base_url']) && InstanceSettings::isValidBaseUrl($row['base_url'])) {
+                return (string) $row['base_url'];
+            }
+        }
+
+        return '';
     }
 
     /**

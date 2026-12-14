@@ -82,7 +82,7 @@ class DraftPlacement
     }
 
     /**
-     * Body for an unpublished draft: ticket link, customer, last customer mail.
+     * Markdown body for a ticket draft: clickable ticket link, customer, cleaned last customer mail.
      *
      * @param string $ticketUrl
      * @param string $customerEmail
@@ -91,16 +91,51 @@ class DraftPlacement
      */
     public static function draftText($ticketUrl, $customerEmail, $lastMailHtmlOrText)
     {
-        $plain = trim(html_entity_decode(strip_tags((string) $lastMailHtmlOrText), ENT_QUOTES, 'UTF-8'));
+        $raw = (string) $lastMailHtmlOrText;
+        // Strip non-content HTML blocks before extracting text.
+        $raw = preg_replace('#<(style|script|head)\b[^>]*>.*?</\1>#is', '', $raw);
+        // Preserve table cell separation within a row and block line breaks before stripping tags.
+        $raw = preg_replace('#</(td|th)\s*>\s*<(td|th)\b#i', ' | <$2', (string) $raw);
+        $raw = preg_replace('#<br\s*/?>#i', "\n", (string) $raw);
+        $raw = preg_replace('#</(p|div|tr|li|h[1-6]|blockquote|section|article|header|footer)\s*>#i', "\n", (string) $raw);
+
+        $plain = html_entity_decode(strip_tags((string) $raw), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $plain = str_replace("\xC2\xA0", ' ', $plain);
         $plain = preg_replace("/\r\n|\r/", "\n", $plain);
-        $plain = trim(preg_replace("/\n{3,}/", "\n\n", (string) $plain));
+
+        // Trim every line so HTML indentation never turns into a 4-space Markdown code block.
+        $cleanLines = [];
+        foreach (explode("\n", (string) $plain) as $line) {
+            $line = preg_replace('/[ \t]+/', ' ', trim($line));
+            $line = trim((string) $line, " \t|");
+            $line = preg_replace('/\s*\|\s*(\|\s*)+/', ' | ', (string) $line);
+            $cleanLines[] = trim((string) $line);
+        }
+        $plain = trim(preg_replace("/\n{3,}/", "\n\n", implode("\n", $cleanLines)));
+
+        $url = trim((string) $ticketUrl);
+        if (preg_match('#^https?://#i', $url)) {
+            $safeUrl = str_replace(['(', ')', ' '], ['%28', '%29', '%20'], $url);
+            $ticketLine = '- **Ticket:** ['.$url.']('.$safeUrl.')';
+        } else {
+            $ticketLine = '- **Ticket:** '.$url;
+        }
+
+        $quoteSource = $plain !== '' ? $plain : '(empty)';
+        $quotedLines = [];
+        foreach (explode("\n", $quoteSource) as $qLine) {
+            $quotedLines[] = $qLine !== '' ? '> '.$qLine : '>';
+        }
 
         $lines = [
-            'Ticket: '.trim((string) $ticketUrl),
-            'Customer: '.trim((string) $customerEmail),
+            $ticketLine,
+            '- **Customer:** '.trim((string) $customerEmail),
             '',
-            'Last customer message:',
-            $plain !== '' ? $plain : '(empty)',
+            '---',
+            '',
+            '### Last customer message',
+            '',
+            implode("\n", $quotedLines),
         ];
 
         return implode("\n", $lines);

@@ -109,12 +109,15 @@ class CustomerShare
         $wantCreate = !empty($options['create']);
         $canCreate = $provider->supportsCustomerLink()
             && (!method_exists($provider, 'canCreateShare') || $provider->canCreateShare($baseUrl, $apiKey, $documentId));
+        $shareExpiry = !method_exists($provider, 'supportsShareExpiry') || $provider->supportsShareExpiry();
+
         if (!$wantCreate) {
             return [
                 'ok' => true,
                 'needs_create' => true,
                 'created' => false,
                 'can_create' => $canCreate,
+                'share_expiry' => $shareExpiry,
             ];
         }
 
@@ -122,12 +125,16 @@ class CustomerShare
             return ['ok' => false, 'error' => 'share_forbidden'];
         }
 
-        $days = self::validateDays(isset($options['days']) ? $options['days'] : self::DAYS_DEFAULT);
-        if (!is_int($days)) {
-            return ['ok' => false, 'error' => 'invalid_days'];
+        $linkOptions = [];
+        if ($shareExpiry) {
+            $days = self::validateDays(isset($options['days']) ? $options['days'] : self::DAYS_DEFAULT);
+            if (!is_int($days)) {
+                return ['ok' => false, 'error' => 'invalid_days'];
+            }
+            $linkOptions['days'] = $days;
         }
 
-        $created = $provider->customerLink($baseUrl, $apiKey, $documentId, ['days' => $days]);
+        $created = $provider->customerLink($baseUrl, $apiKey, $documentId, $linkOptions);
         if (isset($created['error'])) {
             return ['ok' => false, 'error' => (string) $created['error']];
         }
@@ -144,6 +151,7 @@ class CustomerShare
             'created' => !empty($created['created']),
             'allow_indexing' => !empty($created['allow_indexing']),
             'needs_create' => false,
+            'share_expiry' => $shareExpiry,
         ];
     }
 

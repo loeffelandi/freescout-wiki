@@ -12,6 +12,10 @@
         textarea: null,
         pendingHtml: null
     };
+    var askState = {
+        answer: '',
+        sources: []
+    };
 
     function root() {
         return $('#wiki-sidebar');
@@ -249,7 +253,8 @@
             .attr('data-team-id', hit.team_id || 0)
             .attr('data-title', hit.title || '')
             .attr('data-collection', hit.collection || '')
-            .attr('data-url', hit.url || '');
+            .attr('data-url', hit.url || '')
+            .attr('data-base-url', hit.base_url || '');
         $li.append($('<div class="wiki-hit-title"/>').text(hit.title || hit.id));
         var collection = collectionLabel(hit.collection);
         if (collection) {
@@ -265,7 +270,7 @@
             $actions.append(iconAction('link', { provider: provider }));
             $actions.append(iconAction('note', { provider: provider }));
             $actions.append(shareActionButton('xs'));
-            var outlineHref = absoluteOutlineUrl(hit.url || '', hit.id || '');
+            var outlineHref = absoluteOutlineUrl(hit.url || '', hit.id || '', hit.base_url || '');
             if (outlineHref) {
                 $actions.append(iconAction('outline', { href: outlineHref, openHit: true, provider: provider }));
             }
@@ -292,26 +297,59 @@
         };
     }
 
-    function sameWikiOrigin(url) {
-        var base = String(root().data('base-url') || '').replace(/\/+$/, '');
+    function wikiBaseUrls() {
+        var multi = root().data('base-urls');
+        var list = [];
+        if ($.isArray(multi)) {
+            list = multi;
+        } else if (multi && typeof multi === 'object') {
+            list = $.map(multi, function (v) { return v; });
+        }
+        if (!list.length) {
+            var single = root().data('base-url');
+            if (single) {
+                list = [single];
+            }
+        }
+        return $.map(list, function (u) {
+            return String(u || '').replace(/\/+$/, '');
+        }).filter(function (u) {
+            return !!u;
+        });
+    }
+
+    function sameWikiOrigin(url, preferredBase) {
+        var bases = preferredBase
+            ? [String(preferredBase || '').replace(/\/+$/, '')].concat(wikiBaseUrls())
+            : wikiBaseUrls();
         try {
             var target = new URL(url);
-            var origin = new URL(base);
-            return target.protocol === 'https:' && origin.protocol === 'https:' && target.host === origin.host;
+            if (target.protocol !== 'https:') {
+                return false;
+            }
+            for (var i = 0; i < bases.length; i++) {
+                try {
+                    var origin = new URL(bases[i]);
+                    if (origin.protocol === 'https:' && target.host === origin.host) {
+                        return true;
+                    }
+                } catch (inner) { /* skip */ }
+            }
+            return false;
         } catch (err) {
             return false;
         }
     }
 
-    function absoluteOutlineUrl(pathOrUrl, documentId) {
+    function absoluteOutlineUrl(pathOrUrl, documentId, preferredBase) {
         pathOrUrl = String(pathOrUrl || '').trim();
         if (/^[a-z][a-z0-9+.-]*:/i.test(pathOrUrl)) {
-            if (/^https:\/\//i.test(pathOrUrl) && sameWikiOrigin(pathOrUrl)) {
+            if (/^https:\/\//i.test(pathOrUrl) && sameWikiOrigin(pathOrUrl, preferredBase)) {
                 return pathOrUrl;
             }
             pathOrUrl = '';
         }
-        var base = String(root().data('base-url') || '').replace(/\/+$/, '');
+        var base = String(preferredBase || '').replace(/\/+$/, '') || wikiBaseUrls()[0] || '';
         if (pathOrUrl !== '' && base !== '' && pathOrUrl.indexOf('//') !== 0) {
             return base + '/' + pathOrUrl.replace(/^\/+/, '');
         }
@@ -522,6 +560,64 @@
         });
     }
 
+    function renderAskAnswer(answer, sources) {
+        var $box = $('#wiki-ask-answer');
+        var $note = $('#wiki-ask-note');
+        askState.answer = String(answer || '');
+        askState.sources = $.isArray(sources) ? sources : [];
+        if (!askState.answer) {
+            $box.addClass('hide').empty();
+            $note.addClass('hide');
+            return;
+        }
+        var html = $('<div/>').text(askState.answer).html().replace(/\n/g, '<br>');
+        if (askState.sources.length) {
+            html += '<ul class="wiki-ask-sources">';
+            askState.sources.forEach(function (src) {
+                var title = src.title || src.id || '';
+                html += '<li>' + $('<div/>').text(title).html() + '</li>';
+            });
+            html += '</ul>';
+        }
+        $box.html(html).removeClass('hide');
+        $note.removeClass('hide');
+    }
+
+    function runAsk() {
+        var $el = root();
+        if (String($el.attr('data-ask-enabled') || $el.data('ask-enabled') || '') !== '1') {
+            return;
+        }
+        var question = $.trim($('#wiki-ask-input').val() || '');
+        var $status = $('#wiki-ask-status').addClass('hide').text('');
+        var $btn = $('#wiki-ask-submit').prop('disabled', true);
+        if (!question) {
+            $btn.prop('disabled', false);
+            return;
+        }
+        post($el.data('ask-url'), { question: question }).done(function (data) {
+            if (data && $.isArray(data.hits)) {
+                $el.data('fingerprint', data.fingerprint || '');
+                setHits(data.hits);
+                if (data.search_query) {
+                    $('#wiki-search-input').val(data.search_query);
+                }
+            }
+            if (!data || data.status !== 'success') {
+                $status.removeClass('hide').text(
+                    (data && data.msg) || $el.data('ask-error-label') || 'Error'
+                );
+                // Keep existing hits usable when the model fails after search.
+                return;
+            }
+            renderAskAnswer(data.answer || '', data.sources || []);
+        }).fail(function () {
+            $status.removeClass('hide').text($el.data('ask-error-label') || 'Error');
+        }).always(function () {
+            $btn.prop('disabled', false);
+        });
+    }
+
     function ensureModal(onReady) {
         if ($openModal && $openModal.length && $openModal.is(':visible')) {
             syncModalLinks($openModal);
@@ -538,7 +634,10 @@
         var body = [
             '<div><div class="wiki-modal">',
             '  <div class="form-group">',
-            '    <input type="search" class="form-control wiki-search-input" placeholder="' + escapeAttr($('#wiki-search-input').attr('placeholder') || '') + '" autocomplete="off">',
+            '    <div class="wiki-search-wrap">',
+            '      <input type="search" class="form-control wiki-search-input" placeholder="' + escapeAttr($('#wiki-search-input').attr('placeholder') || '') + '" autocomplete="off">',
+            '      <i class="glyphicon glyphicon-search wiki-search-icon" aria-hidden="true"></i>',
+            '    </div>',
             '  </div>',
             '  <div class="wiki-modal-grid">',
             '    <div class="wiki-modal-list">',
@@ -877,6 +976,12 @@
     }
 
     function isNoteCompose() {
+        // FreeScout toggles this class in showNoteForm/showReplyForm; more reliable than
+        // is_note alone because .val() does not fire change and stored notes skip clicks.
+        if ($('.conv-reply-block.conv-note-block').filter(':visible').length
+            || $('.conv-reply-block.conv-note-block').not('.hidden').length) {
+            return true;
+        }
         var val;
         if (typeof window.isNote === 'function') {
             val = window.isNote();
@@ -924,6 +1029,17 @@
         });
     }
 
+    function watchEditorComposeMode() {
+        var block = document.querySelector('.conv-reply-block');
+        if (!block || !window.MutationObserver || block.getAttribute('data-wiki-mode-watch')) {
+            return;
+        }
+        block.setAttribute('data-wiki-mode-watch', '1');
+        new MutationObserver(function () {
+            syncEditorWikiButtons();
+        }).observe(block, { attributes: true, attributeFilter: ['class'] });
+    }
+
     function injectEditorButtons() {
         if (!root().length) {
             return;
@@ -931,6 +1047,9 @@
         var label = root().data('editor-label') || 'Link wiki page';
         var toolbars = document.querySelectorAll('.note-toolbar');
         Array.prototype.forEach.call(toolbars, function (toolbar) {
+            if (toolbar.closest && toolbar.closest('.wiki-draft-modal')) {
+                return;
+            }
             if (!toolbar.getAttribute('data-wiki-injected')) {
                 toolbar.setAttribute('data-wiki-injected', '1');
                 var noteEditor = toolbar.closest('.note-editor');
@@ -999,7 +1118,9 @@
                     }
                     return;
                 }
-                openShareWarning(doc, opts);
+                openShareWarning(doc, $.extend({}, opts, {
+                    share_expiry: data.share_expiry !== false
+                }));
                 return;
             }
             finishCustomerShare(doc, data, opts);
@@ -1018,22 +1139,30 @@
         if (typeof showModal !== 'function') {
             return;
         }
-        var warn = $el.data('share-warning') ||
-            'This article will be readable on the internet without login for the chosen number of days.';
+        var shareExpiry = opts.share_expiry !== false;
+        var warn = shareExpiry
+            ? ($el.data('share-warning') ||
+                'This article will be readable on the internet without login for the chosen number of days.')
+            : ($el.data('share-warning-no-expiry') ||
+                'This article will be readable on the internet without login. This provider cannot set an automatic expiry.');
         var daysLabel = $el.data('share-days-label') || 'Days';
         var confirmLabel = $el.data('share-confirm-label') || 'Create share';
         var body = [
             '<div class="wiki-share-warn">',
-            '  <p>' + $('<div/>').text(warn).html() + '</p>',
-            '  <div class="form-group">',
-            '    <label>' + $('<div/>').text(daysLabel).html() + '</label>',
-            '    <select class="form-control wiki-share-days">'
+            '  <p>' + $('<div/>').text(warn).html() + '</p>'
         ];
-        for (var d = 1; d <= 7; d++) {
-            body.push('<option value="' + d + '"' + (d === 7 ? ' selected' : '') + '>' + d + '</option>');
+        if (shareExpiry) {
+            body.push(
+                '  <div class="form-group">',
+                '    <label>' + $('<div/>').text(daysLabel).html() + '</label>',
+                '    <select class="form-control wiki-share-days">'
+            );
+            for (var d = 1; d <= 7; d++) {
+                body.push('<option value="' + d + '"' + (d === 7 ? ' selected' : '') + '>' + d + '</option>');
+            }
+            body.push('</select></div>');
         }
         body.push(
-            '</select></div>',
             '  <p class="wiki-share-warn-status text-danger small hide"></p>',
             '  <button type="button" class="btn btn-primary wiki-share-confirm">' +
             $('<div/>').text(confirmLabel).html() + '</button>',
@@ -1049,23 +1178,26 @@
             on_show: function (modal) {
                 modal.on('click', '.wiki-share-confirm', function (e) {
                     e.preventDefault();
-                    var days = parseInt(modal.find('.wiki-share-days').val(), 10) || 0;
                     var $status = modal.find('.wiki-share-warn-status').addClass('hide').text('');
-                    if (days < 1 || days > 7) {
-                        $status.removeClass('hide').text($el.data('share-days-error') || 'Choose 1 to 7 days.');
-                        return;
-                    }
-                    var $btn = $(this).prop('disabled', true);
-                    post($el.data('share-url'), {
+                    var payload = {
                         provider: doc.provider || 'outline',
                         document_id: doc.document_id || '',
                         team_id: doc.team_id || 0,
                         title: doc.title || '',
                         collection: doc.collection || '',
                         place_type: 'document',
-                        create: 1,
-                        days: days
-                    }).done(function (data) {
+                        create: 1
+                    };
+                    if (shareExpiry) {
+                        var days = parseInt(modal.find('.wiki-share-days').val(), 10) || 0;
+                        if (days < 1 || days > 7) {
+                            $status.removeClass('hide').text($el.data('share-days-error') || 'Choose 1 to 7 days.');
+                            return;
+                        }
+                        payload.days = days;
+                    }
+                    var $btn = $(this).prop('disabled', true);
+                    post($el.data('share-url'), payload).done(function (data) {
                         if (!data || data.status !== 'success' || !data.url) {
                             $status.removeClass('hide').text((data && data.msg) || 'Error');
                             $btn.prop('disabled', false);
@@ -1350,6 +1482,34 @@
         });
     });
 
+    $(document).on('click', '#wiki-ask-submit', function (e) {
+        e.preventDefault();
+        runAsk();
+    });
+
+    $(document).on('click', '#wiki-ask-note', function (e) {
+        e.preventDefault();
+        if (!askState.answer) {
+            return;
+        }
+        var $el = root();
+        var $btn = $(this).prop('disabled', true);
+        post($el.data('ask-note-url'), {
+            answer: askState.answer,
+            sources: askState.sources
+        }).done(function (data) {
+            if (data && data.status === 'success') {
+                window.location.reload();
+                return;
+            }
+            $('#wiki-ask-status').removeClass('hide').text((data && data.msg) || 'Error');
+            $btn.prop('disabled', false);
+        }).fail(function () {
+            $('#wiki-ask-status').removeClass('hide').text($el.data('ask-error-label') || 'Error');
+            $btn.prop('disabled', false);
+        });
+    });
+
     // Notes and any #wiki-doc/... links open the modal reader.
     $(document).on('click', 'a[href^="#wiki-doc/"]', function (e) {
         e.preventDefault();
@@ -1391,13 +1551,24 @@
         return $el.data('draft-no-write-label') || 'No write access for drafts.';
     }
 
-    function createDraft(teamId, placeType, placeId, $status) {
+    function createDraft(teamId, placeType, placeId, $status, opts) {
         var $el = root();
-        return post($el.data('draft-url'), {
+        opts = opts || {};
+        var payload = {
             team_id: teamId,
             place_type: placeType || '',
             place_id: placeId || ''
-        }).done(function (data) {
+        };
+        if (typeof opts.title === 'string') {
+            payload.title = opts.title;
+        }
+        if (typeof opts.text === 'string') {
+            payload.text = opts.text;
+        }
+        if (typeof opts.publish !== 'undefined') {
+            payload.publish = opts.publish ? 1 : 0;
+        }
+        return post($el.data('draft-url'), payload).done(function (data) {
             if (!data || data.status !== 'success' || !data.link) {
                 if ($status && $status.length) {
                     $status.text((data && data.msg) || 'Error');
@@ -1428,9 +1599,10 @@
 
         function renderBody(step, state) {
             state = state || {};
+            var $el = root();
             var html = ['<div class="wiki-draft-modal">'];
             if (step === 'team') {
-                html.push('<p class="text-help">' + $('<div/>').text(root().data('draft-team-label') || 'Choose team').html() + '</p>');
+                html.push('<p class="text-help">' + escapeAttr($el.data('draft-team-label') || 'Choose team') + '</p>');
                 html.push('<ul class="list-unstyled wiki-draft-team-list">');
                 teams.forEach(function (t) {
                     html.push(
@@ -1441,98 +1613,702 @@
                     );
                 });
                 html.push('</ul>');
-            } else if (step === 'place') {
-                html.push('<p class="text-help">' + $('<div/>').text(root().data('draft-place-label') || 'Choose place').html() + '</p>');
-                html.push('<div class="wiki-draft-status text-help small margin-bottom"></div>');
-                html.push('<ul class="list-unstyled wiki-draft-place-list"></ul>');
-            } else if (step === 'confirm') {
-                html.push('<p>' + $('<div/>').text(root().data('draft-confirm-label') || 'Create draft here').html() + '</p>');
-                html.push('<div class="wiki-draft-status text-help small margin-bottom"></div>');
+            } else {
+                var isFixed = state.mode === 'fixed';
+                html.push('<div class="wiki-draft-step-place' + (isFixed ? ' hide' : '') + '">');
+                html.push('<p class="text-help">' + escapeAttr($el.data('draft-place-label') || 'Choose place') + '</p>');
                 html.push(
-                    '<button type="button" class="btn btn-primary wiki-draft-confirm" data-team-id="' +
-                    state.teamId + '">' +
-                    $('<div/>').text(root().data('draft-label') || 'Create draft').html() +
-                    '</button>'
+                    '<div class="wiki-draft-filter-wrap">' +
+                    '<input type="search" class="form-control input-sm wiki-draft-filter" placeholder="' +
+                    escapeAttr($('#wiki-search-input').attr('placeholder') || 'Filter…') +
+                    '" autocomplete="off">' +
+                    '</div>'
                 );
+                html.push('<div class="wiki-draft-place-status text-help small margin-bottom"></div>');
+                html.push('<div class="wiki-draft-tree-wrap"><ul class="list-unstyled wiki-draft-place-list wiki-draft-tree"></ul></div>');
+                html.push(
+                    '<div class="wiki-draft-footer">' +
+                    '<div class="wiki-draft-selected text-help small"></div>' +
+                    '<button type="button" class="btn btn-primary wiki-draft-next" disabled>' +
+                    escapeAttr($el.data('draft-next-label') || 'Next') +
+                    ' &rarr;</button>' +
+                    '</div>'
+                );
+                html.push('</div>');
+
+                html.push('<div class="wiki-draft-step-editor' + (isFixed ? '' : ' hide') + '">');
+                if (!isFixed) {
+                    html.push(
+                        '<div class="wiki-draft-editor-place-bar">' +
+                        '<span class="wiki-draft-editor-place text-help small"></span>' +
+                        '<button type="button" class="btn btn-link btn-xs wiki-draft-back">&larr; ' +
+                        escapeAttr($el.data('draft-change-place-label') || 'Change place') +
+                        '</button>' +
+                        '</div>'
+                    );
+                }
+                html.push(
+                    '<div class="form-group">' +
+                    '<label>' + escapeAttr($el.data('draft-title-label') || 'Title') + '</label>' +
+                    '<input type="text" class="form-control wiki-draft-title-input" maxlength="255" autocomplete="off">' +
+                    '</div>'
+                );
+                html.push(
+                    '<div class="form-group wiki-draft-editor-group">' +
+                    '<label>' + escapeAttr($el.data('draft-content-label') || 'Content') + '</label>' +
+                    '<textarea class="form-control wiki-draft-text-input" rows="12"></textarea>' +
+                    '</div>'
+                );
+                html.push('<p class="text-help small wiki-draft-publish-hint">' + escapeAttr($el.data('draft-publish-hint') || '') + '</p>');
+                html.push('<div class="wiki-draft-status text-danger small margin-bottom"></div>');
+                html.push(
+                    '<div class="wiki-draft-editor-actions">' +
+                    '<button type="button" class="btn btn-default wiki-draft-save" data-publish="0">' +
+                    escapeAttr($el.data('draft-save-draft-label') || 'Save as draft') +
+                    '</button>' +
+                    '<button type="button" class="btn btn-primary wiki-draft-save" data-publish="1">' +
+                    escapeAttr($el.data('draft-publish-label') || 'Publish') +
+                    '</button>' +
+                    '</div>'
+                );
+                html.push('</div>');
+
+                html.push('<div class="wiki-draft-step-done hide">');
+                html.push('<div class="alert alert-success wiki-draft-done-msg"></div>');
+                html.push('<p class="wiki-draft-done-title"></p>');
+                html.push(
+                    '<div class="wiki-draft-editor-actions">' +
+                    '<button type="button" class="btn btn-default" data-dismiss="modal">' +
+                    escapeAttr($el.data('draft-close-label') || 'Close') +
+                    '</button>' +
+                    '<a href="#" class="btn btn-primary wiki-draft-open-link hide" target="_blank" rel="noopener noreferrer"></a>' +
+                    '</div>'
+                );
+                html.push('</div>');
             }
             html.push('</div>');
             return '<div>' + html.join('') + '</div>';
         }
 
-        function fillPlaces(modal, teamId) {
-            var $list = modal.find('.wiki-draft-place-list').empty();
-            var $status = modal.find('.wiki-draft-status').text('…');
-            post(root().data('draft-tree-url'), { team_id: teamId }).done(function (data) {
+        function buildDraftTree(nodes) {
+            var byId = {};
+            var ordered = [];
+            nodes.forEach(function (node) {
+                if (!node || !node.id) {
+                    return;
+                }
+                var item = {
+                    id: String(node.id),
+                    parent_id: node.parent_id ? String(node.parent_id) : null,
+                    title: node.title ? String(node.title) : String(node.id),
+                    type: node.type === 'document' ? 'document' : 'collection',
+                    children: [],
+                    parent: null
+                };
+                byId[item.id] = item;
+                ordered.push(item);
+            });
+            var roots = [];
+            ordered.forEach(function (item) {
+                if (item.parent_id && byId[item.parent_id] && item.parent_id !== item.id) {
+                    var parent = byId[item.parent_id];
+                    item.parent = parent;
+                    parent.children.push(item);
+                } else {
+                    roots.push(item);
+                }
+            });
+            return { roots: roots, byId: byId };
+        }
+
+        function nodePath(item) {
+            var parts = [];
+            var seen = {};
+            var cur = item;
+            while (cur && !seen[cur.id]) {
+                seen[cur.id] = true;
+                parts.unshift(cur.title);
+                cur = cur.parent;
+            }
+            return parts.join(' › ');
+        }
+
+        function setItemExpanded($li, expanded) {
+            $li.toggleClass('is-expanded', !!expanded).toggleClass('is-collapsed', !expanded);
+            var $toggle = $li.children('.wiki-tree-row').children('.wiki-tree-toggle');
+            if ($toggle.length) {
+                $toggle.attr('aria-expanded', expanded ? 'true' : 'false');
+                $toggle.children('.glyphicon')
+                    .toggleClass('glyphicon-chevron-down', !!expanded)
+                    .toggleClass('glyphicon-chevron-right', !expanded);
+            }
+        }
+
+        function renderTreeList(items, depth, teamId, visited) {
+            var $ul = $('<ul/>').addClass(depth === 0 ? 'list-unstyled wiki-draft-place-list wiki-draft-tree' : 'list-unstyled wiki-tree-children');
+            items.forEach(function (item) {
+                if (visited[item.id]) {
+                    return;
+                }
+                visited[item.id] = true;
+                var hasChildren = item.children.length > 0;
+                var expanded = depth === 0;
+                var $li = $('<li/>')
+                    .addClass('wiki-tree-item')
+                    .addClass('wiki-tree-type-' + item.type)
+                    .attr('data-node-id', item.id)
+                    .data('default-expanded', expanded)
+                    .data('user-expanded', expanded);
+
+                var $row = $('<div/>').addClass('wiki-tree-row');
+                if (hasChildren) {
+                    $row.append(
+                        $('<button type="button"/>')
+                            .addClass('wiki-tree-toggle')
+                            .attr('aria-expanded', expanded ? 'true' : 'false')
+                            .append($('<span/>').addClass('glyphicon ' + (expanded ? 'glyphicon-chevron-down' : 'glyphicon-chevron-right')))
+                    );
+                } else {
+                    $row.append($('<span/>').addClass('wiki-tree-spacer').attr('aria-hidden', 'true'));
+                }
+
+                var iconClass = item.type === 'collection' ? 'glyphicon-folder-open' : 'glyphicon-file';
+                $row.append(
+                    $('<button type="button"/>')
+                        .addClass('wiki-tree-select wiki-draft-pick-place')
+                        .attr('data-team-id', teamId)
+                        .attr('data-place-type', item.type)
+                        .attr('data-place-id', item.id)
+                        .append($('<span/>').addClass('glyphicon ' + iconClass + ' wiki-tree-icon'))
+                        .append($('<span/>').addClass('wiki-tree-title').text(item.title))
+                );
+                $li.append($row);
+
+                if (hasChildren) {
+                    $li.append(renderTreeList(item.children, depth + 1, teamId, visited));
+                    setItemExpanded($li, expanded);
+                }
+                $ul.append($li);
+            });
+            return $ul;
+        }
+
+        function filterTree($rootList, query, byId) {
+            var q = $.trim(query || '').toLowerCase();
+            function visit($li) {
+                var id = $li.attr('data-node-id');
+                var item = byId[id];
+                var selfMatch = !q || (item && item.title.toLowerCase().indexOf(q) !== -1);
+                var anyChildMatch = false;
+                $li.children('.wiki-tree-children').children('.wiki-tree-item').each(function () {
+                    if (visit($(this))) {
+                        anyChildMatch = true;
+                    }
+                });
+                var visible = selfMatch || anyChildMatch;
+                $li.toggleClass('hide', !visible);
+                if ($li.children('.wiki-tree-children').length) {
+                    if (!q) {
+                        setItemExpanded($li, !!$li.data('user-expanded'));
+                    } else if (anyChildMatch) {
+                        setItemExpanded($li, true);
+                    }
+                }
+                return visible;
+            }
+            $rootList.children('.wiki-tree-item').each(function () {
+                visit($(this));
+            });
+        }
+
+        function safeMarkdownHref(href) {
+            var url = $.trim(String(href || ''));
+            if (!url) {
+                return '';
+            }
+            if (/^(https?:\/\/|mailto:)/i.test(url)) {
+                return url.replace(/\(/g, '%28').replace(/\)/g, '%29').replace(/ /g, '%20');
+            }
+            return '';
+        }
+
+        function wrapInlineMarker(text, marker) {
+            if (!text || !$.trim(text)) {
+                return text;
+            }
+            var lead = (text.match(/^\s*/) || [''])[0];
+            var trail = (text.match(/\s*$/) || [''])[0];
+            var inner = text.slice(lead.length, text.length - trail.length);
+            return lead + marker + inner + marker + trail;
+        }
+
+        function htmlToMarkdown(html, flavor) {
+            flavor = String(flavor || 'gfm');
+            var doc;
+            try {
+                doc = new DOMParser().parseFromString('<div>' + String(html || '') + '</div>', 'text/html');
+            } catch (err) {
+                return $.trim($('<div/>').html(html || '').text());
+            }
+            var container = doc.body && doc.body.firstElementChild ? doc.body.firstElementChild : doc.body;
+            if (!container) {
+                return '';
+            }
+
+            function childrenToMd(node, listDepth) {
+                var out = '';
+                for (var i = 0; i < node.childNodes.length; i++) {
+                    out += nodeToMd(node.childNodes[i], listDepth);
+                }
+                return out;
+            }
+
+            function tableToMd(table) {
+                var rows = [];
+                $(table).find('tr').each(function () {
+                    var cells = [];
+                    $(this).children('th, td').each(function () {
+                        var cellText = $.trim(childrenToMd(this, 0)).replace(/\n+/g, ' ').replace(/\|/g, '\\|');
+                        cells.push(cellText);
+                    });
+                    if (cells.length) {
+                        rows.push(cells);
+                    }
+                });
+                if (!rows.length) {
+                    return '';
+                }
+                var colCount = 0;
+                rows.forEach(function (r) {
+                    if (r.length > colCount) {
+                        colCount = r.length;
+                    }
+                });
+                var norm = rows.map(function (r) {
+                    while (r.length < colCount) {
+                        r.push('');
+                    }
+                    return '| ' + r.join(' | ') + ' |';
+                });
+                var sep = '| ' + new Array(colCount + 1).join('--- | ').replace(/\s*\|\s*$/, '') + ' |';
+                return '\n\n' + norm[0] + '\n' + sep + (norm.length > 1 ? '\n' + norm.slice(1).join('\n') : '') + '\n\n';
+            }
+
+            function listToMd(listNode, ordered, listDepth) {
+                var lines = [];
+                var index = 1;
+                var indent = new Array(listDepth + 1).join('  ');
+                for (var i = 0; i < listNode.childNodes.length; i++) {
+                    var child = listNode.childNodes[i];
+                    if (child.nodeType !== 1 || child.tagName.toLowerCase() !== 'li') {
+                        continue;
+                    }
+                    var prefix = ordered ? (index++ + '. ') : '- ';
+                    var content = '';
+                    var nested = '';
+                    for (var j = 0; j < child.childNodes.length; j++) {
+                        var sub = child.childNodes[j];
+                        if (sub.nodeType === 1 && (sub.tagName.toLowerCase() === 'ul' || sub.tagName.toLowerCase() === 'ol')) {
+                            nested += '\n' + listToMd(sub, sub.tagName.toLowerCase() === 'ol', listDepth + 1).replace(/^\n+|\n+$/g, '');
+                        } else {
+                            content += nodeToMd(sub, listDepth + 1);
+                        }
+                    }
+                    content = $.trim(content).replace(/\n{2,}/g, '\n' + indent + '  ');
+                    lines.push(indent + prefix + content + nested);
+                }
+                if (!lines.length) {
+                    return '';
+                }
+                return (listDepth === 0 ? '\n\n' : '\n') + lines.join('\n') + (listDepth === 0 ? '\n\n' : '');
+            }
+
+            function nodeToMd(node, listDepth) {
+                if (node.nodeType === 3) {
+                    return String(node.nodeValue || '').replace(/\u00a0/g, ' ');
+                }
+                if (node.nodeType !== 1) {
+                    return '';
+                }
+                var tag = node.tagName.toLowerCase();
+                if (tag === 'script' || tag === 'style') {
+                    return '';
+                }
+                if (tag === 'br') {
+                    return '\n';
+                }
+                if (tag === 'hr') {
+                    return '\n\n---\n\n';
+                }
+                if (/^h[1-6]$/.test(tag)) {
+                    var level = parseInt(tag.charAt(1), 10);
+                    var hashes = new Array(level + 1).join('#');
+                    var hText = $.trim(childrenToMd(node, listDepth)).replace(/\n+/g, ' ');
+                    return hText ? '\n\n' + hashes + ' ' + hText + '\n\n' : '';
+                }
+                if (tag === 'strong' || tag === 'b') {
+                    return wrapInlineMarker(childrenToMd(node, listDepth), '**');
+                }
+                if (tag === 'em' || tag === 'i') {
+                    return wrapInlineMarker(childrenToMd(node, listDepth), '*');
+                }
+                if (tag === 'del' || tag === 's' || tag === 'strike') {
+                    return wrapInlineMarker(childrenToMd(node, listDepth), '~~');
+                }
+                if (tag === 'code') {
+                    if (node.parentNode && node.parentNode.tagName && node.parentNode.tagName.toLowerCase() === 'pre') {
+                        return String(node.textContent || '');
+                    }
+                    var codeVal = String(node.textContent || '').replace(/`/g, '\\`');
+                    return codeVal ? '`' + codeVal + '`' : '';
+                }
+                if (tag === 'pre') {
+                    var preVal = String(node.textContent || '').replace(/\u00a0/g, ' ').replace(/\n+$/, '');
+                    return '\n\n```\n' + preVal + '\n```\n\n';
+                }
+                if (tag === 'blockquote') {
+                    var bq = $.trim(childrenToMd(node, listDepth));
+                    if (!bq) {
+                        return '';
+                    }
+                    return '\n\n' + bq.split('\n').map(function (line) {
+                        return line !== '' ? '> ' + line : '>';
+                    }).join('\n') + '\n\n';
+                }
+                if (tag === 'a') {
+                    var href = safeMarkdownHref(node.getAttribute('href'));
+                    var label = $.trim(childrenToMd(node, listDepth)).replace(/\n+/g, ' ');
+                    if (!href) {
+                        return label;
+                    }
+                    return '[' + (label || href) + '](' + href + ')';
+                }
+                if (tag === 'ul') {
+                    return listToMd(node, false, listDepth);
+                }
+                if (tag === 'ol') {
+                    return listToMd(node, true, listDepth);
+                }
+                if (tag === 'table') {
+                    return tableToMd(node);
+                }
+                if (tag === 'p' || tag === 'div') {
+                    var block = childrenToMd(node, listDepth).replace(/^\n+|\n+$/g, '');
+                    return block ? '\n\n' + block + '\n\n' : '';
+                }
+                return childrenToMd(node, listDepth);
+            }
+
+            var md = childrenToMd(container, 0);
+            md = md.replace(/\r\n|\r/g, '\n');
+            md = md.replace(/[ \t]+\n/g, '\n');
+            md = md.replace(/\n{3,}/g, '\n\n');
+            return $.trim(md);
+        }
+
+        function draftToolbarForSpec(spec) {
+            var f = (spec && spec.features) || {};
+            var styleTags = ['p'];
+            if (f.headings !== false) {
+                styleTags.push('h2', 'h3', 'h4');
+            }
+            if (f.blockquote !== false) {
+                styleTags.push('blockquote');
+            }
+            if (f.code_block !== false) {
+                styleTags.push('pre');
+            }
+            var fontBtns = ['bold', 'italic'];
+            if (f.strikethrough !== false) {
+                fontBtns.push('strikethrough');
+            }
+            fontBtns.push('clear');
+
+            var insertBtns = [];
+            if (f.links !== false) {
+                insertBtns.push('link');
+            }
+            if (f.tables !== false) {
+                insertBtns.push('table');
+            }
+            if (f.hr !== false) {
+                insertBtns.push('hr');
+            }
+
+            var toolbar = [
+                ['style', ['style']],
+                ['font', fontBtns],
+                ['para', ['ul', 'ol']]
+            ];
+            if (insertBtns.length) {
+                toolbar.push(['insert', insertBtns]);
+            }
+            toolbar.push(['misc', ['undo', 'redo']]);
+            return { toolbar: toolbar, styleTags: styleTags };
+        }
+
+        function initDraftEditor(modal) {
+            var $textarea = modal.find('.wiki-draft-text-input');
+            if (!$textarea.length || typeof $.fn.summernote !== 'function') {
+                return;
+            }
+            if ($textarea.data('wiki-summernote-ready')) {
+                return;
+            }
+            var spec = modal.data('draft-editor-spec') || { flavor: 'gfm', content_format: 'markdown', features: {} };
+            var cfg = draftToolbarForSpec(spec);
+            $textarea.data('wiki-summernote-ready', true);
+            $textarea.summernote({
+                dialogsInBody: true,
+                disableResizeEditor: true,
+                followingToolbar: false,
+                disableDragAndDrop: true,
+                toolbar: cfg.toolbar,
+                styleTags: cfg.styleTags,
+                callbacks: {
+                    onInit: function () {
+                        $textarea.siblings('.note-editor').find('.note-statusbar').remove();
+                    }
+                }
+            });
+            var pendingHtml = modal.data('draft-prefill-html');
+            if (typeof pendingHtml === 'string' && pendingHtml !== '') {
+                $textarea.summernote('code', pendingHtml);
+            }
+        }
+
+        function destroyDraftEditor(modal) {
+            var $textarea = modal.find('.wiki-draft-text-input');
+            if ($textarea.length && $textarea.data('wiki-summernote-ready') && typeof $.fn.summernote === 'function') {
+                try {
+                    $textarea.summernote('destroy');
+                } catch (err) {
+                    // ignore teardown errors if modal was already detached
+                }
+                $textarea.removeData('wiki-summernote-ready');
+            }
+        }
+
+        function readDraftContent(modal) {
+            var $textarea = modal.find('.wiki-draft-text-input');
+            var spec = modal.data('draft-editor-spec') || { flavor: 'gfm', content_format: 'markdown' };
+            if ($textarea.length && $textarea.data('wiki-summernote-ready') && typeof $.fn.summernote === 'function') {
+                var html = String($textarea.summernote('code') || '');
+                if (spec.content_format === 'html') {
+                    return html;
+                }
+                return htmlToMarkdown(html, spec.flavor || 'gfm');
+            }
+            return String($textarea.val() || '');
+        }
+
+        function applyPublishPolicy(modal, policy) {
+            var p = policy === 'publish' || policy === 'draft' ? policy : 'choice';
+            modal.data('draft-publish-policy', p);
+            var $draftBtn = modal.find('.wiki-draft-save[data-publish="0"]');
+            var $pubBtn = modal.find('.wiki-draft-save[data-publish="1"]');
+            var $hint = modal.find('.wiki-draft-publish-hint');
+            if (p === 'publish') {
+                $draftBtn.addClass('hide');
+                $pubBtn.removeClass('hide btn-default').addClass('btn-primary');
+                $hint.addClass('hide');
+            } else if (p === 'draft') {
+                $pubBtn.addClass('hide');
+                $draftBtn.removeClass('hide btn-default').addClass('btn-primary');
+                $hint.removeClass('hide');
+            } else {
+                $draftBtn.removeClass('hide btn-primary').addClass('btn-default');
+                $pubBtn.removeClass('hide btn-default').addClass('btn-primary');
+                $hint.removeClass('hide');
+            }
+        }
+
+        function fillDraftModal(modal, team) {
+            var isFixed = (team.mode || '') === 'fixed';
+            var $wrap = modal.find('.wiki-draft-tree-wrap').empty();
+            var $placeStatus = modal.find('.wiki-draft-place-status').text('…');
+            var $editorStatus = modal.find('.wiki-draft-status').text(isFixed ? '…' : '');
+            var $next = modal.find('.wiki-draft-next').prop('disabled', true);
+            modal.find('.wiki-draft-selected').text('');
+            modal.data('draft-selected', null);
+            modal.data('draft-tree-by-id', {});
+            modal.data('draft-prefill-loaded', false);
+            modal.find('.wiki-draft-save').prop('disabled', isFixed);
+
+            post(root().data('draft-tree-url'), { team_id: team.team_id }).done(function (data) {
                 if (!data || data.status !== 'success') {
-                    $status.text((data && data.msg) || 'Error');
+                    var errMsg = (data && data.msg) || 'Error';
+                    $placeStatus.text(errMsg);
+                    $editorStatus.text(errMsg);
+                    return;
+                }
+                applyPublishPolicy(modal, data.publish_policy || 'choice');
+                modal.data('draft-editor-spec', data.editor_spec || { flavor: 'gfm', content_format: 'markdown', features: {} });
+                var prefill = data.prefill || {};
+                if (!modal.data('draft-prefill-loaded')) {
+                    modal.find('.wiki-draft-title-input').val(prefill.title || '');
+                    modal.find('.wiki-draft-text-input').val(prefill.text || '');
+                    modal.data('draft-prefill-html', prefill.html || '');
+                    var $ta = modal.find('.wiki-draft-text-input');
+                    if ($ta.data('wiki-summernote-ready') && typeof $.fn.summernote === 'function' && prefill.html) {
+                        $ta.summernote('code', prefill.html);
+                    }
+                    modal.data('draft-prefill-loaded', true);
+                }
+                if (isFixed) {
+                    $editorStatus.text('');
+                    modal.find('.wiki-draft-save').prop('disabled', false);
+                    initDraftEditor(modal);
+                    modal.find('.wiki-draft-title-input').focus();
                     return;
                 }
                 var nodes = data.nodes || [];
                 if (!nodes.length) {
-                    $status.text(draftBlockLabel('no_write'));
+                    $placeStatus.text(draftBlockLabel('no_write'));
                     return;
                 }
-                $status.text('');
-                nodes.forEach(function (node) {
-                    $list.append(
-                        $('<li/>').append(
-                            $('<button type="button"/>')
-                                .addClass('btn btn-link btn-block text-left wiki-draft-pick-place')
-                                .attr('data-team-id', teamId)
-                                .attr('data-place-type', node.type || 'collection')
-                                .attr('data-place-id', node.id || '')
-                                .text((node.title || node.id) + (node.type === 'document' ? ' (doc)' : ''))
-                        )
-                    );
-                });
+                $placeStatus.text('');
+                var built = buildDraftTree(nodes);
+                modal.data('draft-tree-by-id', built.byId);
+                var $tree = renderTreeList(built.roots, 0, team.team_id, {});
+                $wrap.append($tree);
+                var currentFilter = modal.find('.wiki-draft-filter').val();
+                if (currentFilter) {
+                    filterTree($tree, currentFilter, built.byId);
+                }
+                $next.prop('disabled', true);
             }).fail(function () {
-                $status.text('Error');
+                $placeStatus.text('Error');
+                $editorStatus.text('Error');
             });
         }
 
-        function startForTeam(team) {
-            if ((team.mode || '') === 'fixed') {
-                showModal({
-                    title: root().data('draft-label') || 'Create draft',
-                    body: renderBody('confirm', { teamId: team.team_id }),
-                    size: 'md',
-                    no_footer: true,
-                    on_show: function (modal) {
-                        modal.on('click', '.wiki-draft-confirm', function (e) {
-                            e.preventDefault();
-                            var $btn = $(this).prop('disabled', true);
-                            createDraft(team.team_id, '', '', modal.find('.wiki-draft-status')).always(function () {
-                                $btn.prop('disabled', false);
-                            }).done(function (data) {
-                                if (data && data.status === 'success') {
-                                    modal.modal('hide');
-                                }
-                            });
-                        });
-                    }
-                });
-                return;
+        function showEditorStep(modal) {
+            var selected = modal.data('draft-selected');
+            var byId = modal.data('draft-tree-by-id') || {};
+            if (selected && selected.placeId) {
+                var label = byId[selected.placeId] ? nodePath(byId[selected.placeId]) : selected.placeId;
+                modal.find('.wiki-draft-editor-place').text(label);
             }
+            modal.find('.wiki-draft-step-place').addClass('hide');
+            modal.find('.wiki-draft-step-editor').removeClass('hide');
+            modal.find('.wiki-draft-status').text('');
+            modal.find('.wiki-draft-save').prop('disabled', false);
+            initDraftEditor(modal);
+            modal.find('.wiki-draft-title-input').focus();
+        }
+
+        function startForTeam(team) {
+            var isFixed = (team.mode || '') === 'fixed';
             showModal({
                 title: root().data('draft-label') || 'Create draft',
-                body: renderBody('place'),
-                size: 'md',
+                body: renderBody('flow', { mode: isFixed ? 'fixed' : 'free', teamId: team.team_id }),
+                size: 'lg',
                 no_footer: true,
                 on_show: function (modal) {
-                    fillPlaces(modal, team.team_id);
+                    modal.addClass('wiki-draft-fullscreen-modal');
+                    modal.one('hidden.bs.modal', function () {
+                        destroyDraftEditor(modal);
+                        modal.removeClass('wiki-draft-fullscreen-modal');
+                    });
+                    fillDraftModal(modal, team);
+                    modal.on('input', '.wiki-draft-filter', function () {
+                        var $tree = modal.find('.wiki-draft-tree');
+                        if ($tree.length) {
+                            filterTree($tree, $(this).val(), modal.data('draft-tree-by-id') || {});
+                        }
+                    });
+                    modal.on('click', '.wiki-tree-toggle', function (e) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        var $li = $(this).closest('.wiki-tree-item');
+                        var next = !$li.hasClass('is-expanded');
+                        $li.data('user-expanded', next);
+                        setItemExpanded($li, next);
+                    });
                     modal.on('click', '.wiki-draft-pick-place', function (e) {
                         e.preventDefault();
-                        var $btn = $(this).prop('disabled', true);
+                        var $btn = $(this);
+                        var id = String($btn.attr('data-place-id') || '');
+                        var type = String($btn.attr('data-place-type') || 'collection');
+                        modal.find('.wiki-tree-row.is-selected').removeClass('is-selected');
+                        $btn.closest('.wiki-tree-row').addClass('is-selected');
+                        modal.data('draft-selected', {
+                            teamId: team.team_id,
+                            placeType: type,
+                            placeId: id
+                        });
+                        var byId = modal.data('draft-tree-by-id') || {};
+                        modal.find('.wiki-draft-selected').text(byId[id] ? nodePath(byId[id]) : $btn.text());
+                        modal.find('.wiki-draft-next').prop('disabled', false);
+                    });
+                    modal.on('dblclick', '.wiki-draft-pick-place', function (e) {
+                        e.preventDefault();
+                        $(this).trigger('click');
+                        showEditorStep(modal);
+                    });
+                    modal.on('click', '.wiki-draft-next', function (e) {
+                        e.preventDefault();
+                        var selected = modal.data('draft-selected');
+                        if (!selected || !selected.placeId) {
+                            return;
+                        }
+                        showEditorStep(modal);
+                    });
+                    modal.on('click', '.wiki-draft-back', function (e) {
+                        e.preventDefault();
+                        modal.find('.wiki-draft-step-editor').addClass('hide');
+                        modal.find('.wiki-draft-step-place').removeClass('hide');
+                    });
+                    modal.on('click', '.wiki-draft-save', function (e) {
+                        e.preventDefault();
+                        var $el = root();
+                        var title = $.trim(modal.find('.wiki-draft-title-input').val() || '');
+                        var text = readDraftContent(modal);
+                        var $status = modal.find('.wiki-draft-status');
+                        if (!title) {
+                            $status.text($el.data('draft-title-required-label') || 'Title required.');
+                            modal.find('.wiki-draft-title-input').focus();
+                            return;
+                        }
+                        var selected = modal.data('draft-selected') || {};
+                        if (!isFixed && !selected.placeId) {
+                            $status.text(draftBlockLabel('place_required'));
+                            return;
+                        }
+                        var publish = String($(this).attr('data-publish')) === '1';
+                        var $btns = modal.find('.wiki-draft-save').prop('disabled', true);
+                        $status.text('');
                         createDraft(
-                            $(this).data('team-id'),
-                            $(this).data('place-type'),
-                            $(this).data('place-id'),
-                            modal.find('.wiki-draft-status')
+                            team.team_id,
+                            isFixed ? '' : selected.placeType,
+                            isFixed ? '' : selected.placeId,
+                            $status,
+                            { title: title, text: text, publish: publish }
                         ).always(function () {
-                            $btn.prop('disabled', false);
+                            $btns.prop('disabled', false);
                         }).done(function (data) {
-                            if (data && data.status === 'success') {
-                                modal.modal('hide');
+                            if (!data || data.status !== 'success' || !data.link) {
+                                return;
+                            }
+                            modal.find('.wiki-draft-step-editor').addClass('hide');
+                            modal.find('.wiki-draft-step-done').removeClass('hide');
+                            var effectivePublish = typeof data.publish === 'boolean' ? data.publish : publish;
+                            modal.find('.wiki-draft-done-msg').text(
+                                effectivePublish
+                                    ? ($el.data('draft-published-label') || 'Article published and linked to this ticket.')
+                                    : ($el.data('draft-created-label') || 'Draft created and linked to this ticket.')
+                            );
+                            modal.find('.wiki-draft-done-title').text(data.link.title || title);
+                            var openUrl = absoluteOutlineUrl(data.link.url, data.link.document_id);
+                            var $openLink = modal.find('.wiki-draft-open-link');
+                            if (openUrl) {
+                                $openLink
+                                    .attr('href', openUrl)
+                                    .text(openInLabel(data.link.provider))
+                                    .removeClass('hide');
+                            } else {
+                                $openLink.addClass('hide').attr('href', '#');
                             }
                         });
                     });
@@ -1591,7 +2367,7 @@
         }
         var $form = $('#wiki-team-form');
         var apiKey = $.trim($form.find('input[name="api_key"]').val() || '');
-        var provider = $form.find('select[name="provider"]').val() || 'outline';
+        var providerConfigId = $form.find('select[name="provider_config_id"]').val() || '';
         $btn.prop('disabled', true).text($btn.data('testing-label') || '…');
         $result.removeClass('hide text-success text-danger').text('');
         $.ajax({
@@ -1602,7 +2378,7 @@
                 _token: token(),
                 team_id: $btn.data('team-id') || 0,
                 api_key: apiKey,
-                provider: provider
+                provider_config_id: providerConfigId
             }
         }).done(function (data) {
             var ok = data && data.status === 'success';
@@ -1636,6 +2412,7 @@
             updateMoreButton($('#wiki-load-more'), shownSidebar);
         }
         injectEditorButtons();
+        watchEditorComposeMode();
         if (window.MutationObserver) {
             var obs = new MutationObserver(function (mutations) {
                 for (var i = 0; i < mutations.length; i++) {
@@ -1648,6 +2425,7 @@
                         if ((node.matches && (node.matches('.note-toolbar, .note-editor')))
                             || (node.querySelector && node.querySelector('.note-toolbar:not([data-wiki-injected])'))) {
                             injectEditorButtons();
+                            watchEditorComposeMode();
                             return;
                         }
                     }
@@ -1658,13 +2436,14 @@
             var tries = 0;
             var poll = setInterval(function () {
                 injectEditorButtons();
+                watchEditorComposeMode();
                 if (++tries > 120) {
                     clearInterval(poll);
                 }
             }, 500);
         }
         $(document).on('click', '.conv-reply, .conv-add-note, .conv-switch-button', function () {
-            setTimeout(syncEditorWikiButtons, 0);
+            setTimeout(syncEditorWikiButtons, 50);
         });
         $(document).on('change', '.form-reply :input[name="is_note"]', syncEditorWikiButtons);
         setTimeout(backgroundRefresh, 400);
