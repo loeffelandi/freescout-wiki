@@ -1,18 +1,18 @@
 # Wiki
 
-FreeScout module that connects knowledge bases to support tickets. Outline is the stable provider. Docmost, BookStack, and Confluence Cloud ship as **beta / untested** providers — see [docs/providers.md](docs/providers.md).
+Connects a knowledge base to FreeScout tickets. From the conversation sidebar an agent can search and read articles, link a page to the ticket, create a document in the wiki, or share a link with the customer.
 
-License: [MIT](LICENSE). FreeScout itself remains AGPL; this module is a separate work under MIT, matching our other FreeScout modules.
+Outline is the supported provider. Docmost, BookStack, and Confluence Cloud are included as beta and have not been tested against a live instance. Details, credentials, and limits are in [docs/providers.md](docs/providers.md).
 
 ## Requirements
 
-- FreeScout with the official Teams module
+- FreeScout 1.8.246 or newer, with the official Teams module
 - PHP 8.1+
-- A knowledge base reachable over public HTTPS (Outline stable; others beta)
+- A knowledge base reachable over public HTTPS
 
 ## Installation
 
-This repository is the FreeScout module. Deploy it as `Modules/Wiki` (here: `/data/Modules/Wiki`).
+Copy this repository into `Modules/Wiki`, then enable it and run its install:
 
 ```bash
 docker cp . freescout-app:/data/Modules/Wiki
@@ -21,17 +21,20 @@ docker exec -u nginx -w /www/html freescout-app php artisan module:enable Wiki
 docker exec -u nginx -w /www/html freescout-app php artisan freescout:module-install wiki
 ```
 
-Then create named knowledge providers (type + HTTPS base URL) under Manage → Settings → Wiki, and per-team connections (provider entry + API key) under Manage → Wiki teams.
+## Setup
+
+1. **Manage → Settings → Wiki.** Add a provider: display name, type, and the HTTPS base URL.
+2. **Manage → Wiki teams.** Attach a FreeScout team to that provider and paste the service-account API key. The key stays on the server. The team sees whatever that key can see in the knowledge base.
+
+**Wiki ask** on the same settings page is optional. Without an endpoint the sidebar stays full-text search. The module does not call FreeScout AI Integration.
 
 ## Tests
-
-No FreeScout container required:
 
 ```bash
 bash tests/run.sh
 ```
 
-Or in the FreeScout app container:
+Inside the app container:
 
 ```bash
 docker exec -u nginx -w /data/Modules/Wiki freescout-app bash tests/run.sh
@@ -39,11 +42,4 @@ docker exec -u nginx -w /data/Modules/Wiki freescout-app bash tests/run.sh
 
 ## Contributing
 
-`main` requires a pull request for everyone except repository admins, who may push directly when needed.
-
-External contributors open a pull request against `main`. Direct pushes to `main` are blocked for non-admins. Repository admins may bypass the rule when needed.
-
-## OpenSpec
-
-Behaviour lives under `openspec/`. Architecture decisions under `docs/architecture/decisions/` (managed with `adr-tools`).
-
+See [CONTRIBUTING.md](CONTRIBUTING.md).
