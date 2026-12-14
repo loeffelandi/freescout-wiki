@@ -133,19 +133,27 @@ class WikiServiceProvider extends ServiceProvider
         $wikiSettingsView = function () {
             $settings = [];
             $registry = app(ProviderRegistry::class);
+            $teamsAvailable = \Modules\Wiki\Support\TeamAccess::teamsAvailable();
             $configs = [];
             foreach (ProviderConfigs::all() as $row) {
-                $teams = ProviderConfigs::teamsForConfig($row['id']);
+                $teams = $teamsAvailable ? ProviderConfigs::teamsForConfig($row['id']) : [];
+                $mailboxes = ProviderConfigs::mailboxesForConfig($row['id']);
                 $configs[] = array_merge($row, [
                     'team_count' => count($teams),
                     'teams' => $teams,
+                    'mailbox_count' => count($mailboxes),
+                    'mailboxes' => $mailboxes,
                 ]);
             }
             $settings['wiki.provider_configs'] = $configs;
+            $settings['wiki.teams_available'] = $teamsAvailable;
             $settings['wiki.provider_delete_url'] = route('wiki.settings.provider_delete');
             $settings['wiki.team_save_url'] = route('wiki.settings.team_save');
             $settings['wiki.team_detach_url'] = route('wiki.settings.team_detach');
             $settings['wiki.attachable_teams_url'] = route('wiki.settings.attachable_teams');
+            $settings['wiki.mailbox_save_url'] = route('wiki.settings.mailbox_save');
+            $settings['wiki.mailbox_detach_url'] = route('wiki.settings.mailbox_detach');
+            $settings['wiki.attachable_mailboxes_url'] = route('wiki.settings.attachable_mailboxes');
             $settings['wiki.test_url'] = route('wiki.test');
             $typeChoices = [];
             foreach ($registry->all() as $provider) {
@@ -252,7 +260,7 @@ class WikiServiceProvider extends ServiceProvider
                 foreach ($incoming['wiki.provider_configs_delete'] as $deleteId) {
                     $del = ProviderConfigs::delete((string) $deleteId);
                     if ($del === 'in_use') {
-                        $configError = __('Cannot delete a provider that is still used by a team.');
+                        $configError = __('Cannot delete a provider that is still used by a team or mailbox.');
                         break;
                     }
                 }

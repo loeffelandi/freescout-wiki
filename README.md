@@ -6,9 +6,10 @@ Outline is the supported provider. Docmost, BookStack, and Confluence Cloud are 
 
 ## Requirements
 
-- FreeScout 1.8.246 or newer, with the official Teams module
+- FreeScout 1.8.246 or newer
 - PHP 8.1+
 - A knowledge base reachable over public HTTPS
+- The official Teams module only if you attach teams. Mailbox attachments work without it.
 
 ## Installation
 
@@ -24,7 +25,8 @@ docker exec -u nginx -w /www/html freescout-app php artisan freescout:module-ins
 ## Setup
 
 1. **Manage → Settings → Wiki.** Add a provider: display name, type, and the HTTPS base URL.
-2. **Manage → Wiki teams.** Attach a FreeScout team to that provider and paste the service-account API key. The key stays on the server. The team sees whatever that key can see in the knowledge base.
+2. On that provider, attach mailboxes and, when the Teams module is active, teams. Each attachment has its own service-account API key. The key stays on the server.
+3. A mailbox key is visible only on tickets in that mailbox. A team key stays available on every ticket the agent can open. If both apply to the same ticket and the same provider, the same page appears once and is read with the mailbox key first. If that key fails, the team key is tried and its hits stay.
 
 **Wiki ask** on the same settings page is optional. Without an endpoint the sidebar stays full-text search. The module does not call FreeScout AI Integration.
 

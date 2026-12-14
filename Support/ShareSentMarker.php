@@ -65,11 +65,8 @@ class ShareSentMarker
     {
         $urls = [];
         $mailbox = isset($conversation->mailbox) ? $conversation->mailbox : null;
-        foreach (InboundSearch::teamsForMailbox($mailbox) as $team) {
-            $connection = TeamConnection::get($team);
-            if (!$connection) {
-                continue;
-            }
+        foreach (InboundSearch::connectionsForInbound($mailbox) as $row) {
+            $connection = $row['connection'];
             $u = isset($connection['base_url']) ? (string) $connection['base_url'] : '';
             if ($u !== '' && InstanceSettings::isValidBaseUrl($u)) {
                 $urls[$u] = true;

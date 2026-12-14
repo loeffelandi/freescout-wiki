@@ -5,6 +5,8 @@ require __DIR__.'/bootstrap.php';
 use Modules\Wiki\Knowledge\Fake\FakeHttpTransport;
 use Modules\Wiki\Support\InstanceSettings;
 use Modules\Wiki\Support\WikiAsk;
+use Modules\Wiki\Support\WikiAskCacheStore;
+use Modules\Wiki\Support\WikiAskRunner;
 
 if (!class_exists('Parsedown')) {
     $candidates = [
@@ -26,6 +28,14 @@ expect(
     WikiAsk::prefillQuestion('Betreff', "<p>Wie verlängere ich den Vertrag?</p>\n<p>--</p>\n<p>Signatur</p>") === 'Wie verlängere ich den Vertrag?'
 );
 expect('prefill falls back to subject', WikiAsk::prefillQuestion('Re: Vertrag', '') === 'Vertrag');
+expect(
+    'ticket question combines subject and body',
+    WikiAsk::ticketQuestion('Re: Vertrag', '<p>Wie verlängere ich?</p>') === "Vertrag\n\nWie verlängere ich?"
+);
+expect(
+    'ticket question avoids duplicate subject',
+    WikiAsk::ticketQuestion('Vertrag', '<p>Vertrag verlängern?</p>') === 'Vertrag verlängern?'
+);
 
 expect(
     'chat url appends completions',
@@ -121,6 +131,8 @@ expect('default system prompt non-empty', InstanceSettings::defaultAiSystemPromp
 // Task 1.2: ask/search path must not reference FreeScout AiIntegration classes.
 $askPathFiles = [
     dirname(__DIR__).'/Support/WikiAsk.php',
+    dirname(__DIR__).'/Support/WikiAskRunner.php',
+    dirname(__DIR__).'/Support/WikiAskCacheStore.php',
     dirname(__DIR__).'/Http/Controllers/WikiTicketController.php',
     dirname(__DIR__).'/Support/InboundSearch.php',
 ];
@@ -153,6 +165,109 @@ $listed = WikiAsk::listModels($modelsHttp, 'https://api.example.com/v1', 'sk-tes
 expect('list models ok', !empty($listed['ok']) && ($listed['models'] ?? []) === ['gemini-flash', 'gpt-test']);
 expect('list models used bearer', ($modelsHttp->calls[0]['authorization'] ?? '') === 'Bearer sk-test');
 expect('list models get', ($modelsHttp->calls[0]['method'] ?? '') === 'GET');
+
+// Task 2.1 / 2.2: WikiAskRunner cache hit, force refresh, failure not cached, and thread_id invalidation.
+WikiAskCacheStore::useMemory([]);
+$runnerScope = WikiAskCacheStore::scopeHashForTeamIds([15]);
+$runnerHttp = new FakeHttpTransport();
+$runnerHttp->responses['chat/completions'] = [
+    'status' => 200,
+    'body' => ['choices' => [['message' => ['content' => 'Onboarding-Antwort [1].']]]],
+    'raw' => '',
+    'error' => null,
+];
+$searchCalls = 0;
+$searchFn = function ($q) use (&$searchCalls) {
+    $searchCalls++;
+
+    return [
+        'hits' => [[
+            'id' => 'doc-onb',
+            'provider' => 'outline',
+            'team_id' => 15,
+            'title' => 'Onboarding',
+            'collection' => 'HR',
+            'snippet' => 'Schritt 1',
+            'url' => '/doc/onboarding',
+            'base_url' => 'https://wiki.example',
+        ]],
+    ];
+};
+
+$firstRun = WikiAskRunner::run(101, $runnerScope, [
+    'question' => 'Wie geht Onboarding?',
+    'endpoint' => 'https://api.example.com/v1',
+    'api_key' => 'sk-test',
+    'model' => 'gpt-test',
+], $runnerHttp, $searchFn);
+expect('first runner call misses cache and hits AI', ($firstRun['status'] ?? '') === 'success' && empty($firstRun['cached']) && count($runnerHttp->calls) === 2 && $searchCalls === 1);
+
+$secondRun = WikiAskRunner::run(101, $runnerScope, [
+    'question' => '  wie   geht onboarding? ',
+    'endpoint' => 'https://api.example.com/v1',
+    'api_key' => 'sk-test',
+    'model' => 'gpt-test',
+], $runnerHttp, $searchFn);
+expect('repeat normalized question hits cache with zero AI/search calls', ($secondRun['status'] ?? '') === 'success' && !empty($secondRun['cached']) && count($runnerHttp->calls) === 2 && $searchCalls === 1);
+
+$runnerHttp->responses['chat/completions'] = [
+    'status' => 200,
+    'body' => ['choices' => [['message' => ['content' => 'Frisch generiert [1].']]]],
+    'raw' => '',
+    'error' => null,
+];
+$forcedRun = WikiAskRunner::run(101, $runnerScope, [
+    'question' => 'Wie geht Onboarding?',
+    'force' => true,
+    'endpoint' => 'https://api.example.com/v1',
+    'api_key' => 'sk-test',
+    'model' => 'gpt-test',
+], $runnerHttp, $searchFn);
+expect('force=true bypasses cache and updates entry', ($forcedRun['status'] ?? '') === 'success' && empty($forcedRun['cached']) && ($forcedRun['answer'] ?? '') === 'Frisch generiert [1].' && count($runnerHttp->calls) === 4 && $searchCalls === 2);
+
+$errHttp = new FakeHttpTransport();
+$errHttp->responses['chat/completions'] = ['status' => 500, 'body' => ['error' => 'down'], 'raw' => '', 'error' => null];
+$errRun = WikiAskRunner::run(101, $runnerScope, [
+    'question' => 'Fehlerfrage',
+    'endpoint' => 'https://api.example.com/v1',
+    'api_key' => 'sk-test',
+    'model' => 'gpt-test',
+], $errHttp, $searchFn);
+expect('failed AI request returns error and is not cached', ($errRun['status'] ?? '') === 'error' && WikiAskCacheStore::findMatch(101, $runnerScope, WikiAskCacheStore::requestHashForQuestion('Fehlerfrage')) === null);
+
+$ticketRun1 = WikiAskRunner::run(101, $runnerScope, [
+    'from_ticket' => true,
+    'thread_id' => 700,
+    'question' => 'Betreff und Mail 1',
+    'endpoint' => 'https://api.example.com/v1',
+    'api_key' => 'sk-test',
+    'model' => 'gpt-test',
+], $runnerHttp, $searchFn);
+$ticketRun1Again = WikiAskRunner::run(101, $runnerScope, [
+    'from_ticket' => true,
+    'thread_id' => 700,
+    'question' => 'Betreff und Mail 1',
+    'endpoint' => 'https://api.example.com/v1',
+    'api_key' => 'sk-test',
+    'model' => 'gpt-test',
+], $runnerHttp, $searchFn);
+expect('same thread_id ticket ask hits cache', empty($ticketRun1['cached']) && !empty($ticketRun1Again['cached']));
+
+$ticketRun2 = WikiAskRunner::run(101, $runnerScope, [
+    'from_ticket' => true,
+    'thread_id' => 701,
+    'question' => 'Betreff und Mail 2',
+    'endpoint' => 'https://api.example.com/v1',
+    'api_key' => 'sk-test',
+    'model' => 'gpt-test',
+], $runnerHttp, $searchFn);
+expect('new thread_id invalidates ticket ask and keeps history', empty($ticketRun2['cached']) && count(WikiAskCacheStore::historyForScope(101, $runnerScope)) === 3);
+
+$routesSrc = (string) file_get_contents(dirname(__DIR__).'/Http/routes.php');
+$ctrlSrc = (string) file_get_contents(dirname(__DIR__).'/Http/Controllers/WikiTicketController.php');
+expect('ask history delete route and controller exist', strpos($routesSrc, '/wiki/ticket/ask-history/delete') !== false && strpos($ctrlSrc, 'function askHistoryDelete') !== false);
+
+WikiAskCacheStore::clearMemory();
 
 if ($failed) {
     fwrite(STDERR, "$failed failed\n");

@@ -36,6 +36,36 @@ class WikiAsk
     }
 
     /**
+     * Build a standalone question payload from subject + latest customer mail.
+     *
+     * @param string $subject
+     * @param string $bodyHtmlOrText
+     * @return string
+     */
+    public static function ticketQuestion($subject, $bodyHtmlOrText)
+    {
+        $cleanSubject = SearchQuery::cleanSubject((string) $subject);
+        $body = SearchQuery::stripBody((string) $bodyHtmlOrText);
+
+        if ($cleanSubject !== '' && $body !== '') {
+            $combined = stripos($body, $cleanSubject) === 0
+                ? $body
+                : $cleanSubject."\n\n".$body;
+        } else {
+            $combined = $body !== '' ? $body : $cleanSubject;
+        }
+
+        if ($combined === '') {
+            return '';
+        }
+        if (function_exists('mb_substr')) {
+            return (string) mb_substr($combined, 0, self::MAX_PREFILL, 'UTF-8');
+        }
+
+        return substr($combined, 0, self::MAX_PREFILL);
+    }
+
+    /**
      * Run search-term rewrite + answer. Search is done by the caller with the returned query.
      *
      * @param string $question
@@ -213,6 +243,7 @@ class WikiAsk
                 'title' => isset($hit['title']) ? (string) $hit['title'] : $id,
                 'provider' => $provider,
                 'team_id' => isset($hit['team_id']) ? (int) $hit['team_id'] : 0,
+                'mailbox_id' => isset($hit['mailbox_id']) ? (int) $hit['mailbox_id'] : 0,
                 'collection' => isset($hit['collection']) ? $hit['collection'] : null,
                 'url' => $url,
                 'base_url' => $baseUrl,

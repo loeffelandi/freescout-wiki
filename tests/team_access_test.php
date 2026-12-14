@@ -179,6 +179,133 @@ $reader->denyReadKeys = ['key-a'];
 $doc = $multi->readFirst(new StubUser(1), 'https://example.com', $reader, 0, 'outline', 'doc-9');
 expect('second team read succeeds', !isset($doc['error']) && $doc['id'] === 'doc-9');
 
+// Ticket + mailbox dual access on same provider_config_id
+class StubMailbox
+{
+    public $id;
+    public $name;
+
+    public function __construct($id, $name)
+    {
+        $this->id = $id;
+        $this->name = $name;
+    }
+
+    public function userHasAccess($userId)
+    {
+        return true;
+    }
+}
+
+class StubConversation
+{
+    public $mailbox;
+
+    public function __construct($mailbox)
+    {
+        $this->mailbox = $mailbox;
+    }
+
+    public function userHasAccessToMailbox($userId)
+    {
+        return true;
+    }
+}
+
+$sharedProvider = new KeyedFake();
+$sharedProvider->idValue = 'outline';
+$sharedProvider->hits = [
+    ['id' => 'doc-1', 'title' => 'Shared', 'collection' => 'c', 'snippet' => 's', 'url' => '/d'],
+];
+$sharedRegistry = new ProviderRegistry();
+$sharedRegistry->register($sharedProvider);
+
+$mbox = new StubMailbox(99, 'Support Inbox');
+$conv = new StubConversation($mbox);
+$dual = new TeamAccess(
+    $sharedRegistry,
+    function () use ($teams) {
+        return [$teams[0]];
+    },
+    function ($team) {
+        return [
+            'provider' => 'outline',
+            'api_key' => 'team-key',
+            'base_url' => 'https://wiki.example.com',
+            'provider_config_id' => 'cfg-shared',
+        ];
+    },
+    function () use ($mbox) {
+        return $mbox;
+    },
+    function () {
+        return [
+            'provider' => 'outline',
+            'api_key' => 'mbox-key',
+            'base_url' => 'https://wiki.example.com',
+            'provider_config_id' => 'cfg-shared',
+        ];
+    }
+);
+
+$ticketConns = $dual->connectionsForTicket(new StubUser(10), $conv);
+expect('ticket has mailbox then team', count($ticketConns) === 2
+    && (int) $ticketConns[0]['mailbox_id'] === 99
+    && (int) $ticketConns[0]['team_id'] === 0
+    && (int) $ticketConns[1]['team_id'] === 1);
+
+$dualSearch = $dual->searchForTicket(new StubUser(10), $conv, 'shared');
+expect('duplicate doc collapses to one', count($dualSearch['hits']) === 1);
+expect('mailbox hit wins', (int) $dualSearch['hits'][0]['mailbox_id'] === 99 && (int) $dualSearch['hits'][0]['team_id'] === 0);
+
+// Different provider configs must not collapse
+$otherProvider = new KeyedFake();
+$otherProvider->idValue = 'outline';
+$otherProvider->hits = [
+    ['id' => '42', 'title' => 'Host B', 'collection' => 'c', 'snippet' => 's', 'url' => '/42'],
+];
+// Same registry type id — two connections with different config ids and base URLs
+$hostA = new KeyedFake();
+$hostA->idValue = 'outline';
+$hostA->hits = [
+    ['id' => '42', 'title' => 'Host A', 'collection' => 'c', 'snippet' => 's', 'url' => '/42'],
+];
+$hostRegistry = new ProviderRegistry();
+$hostRegistry->register($hostA);
+$split = new TeamAccess(
+    $hostRegistry,
+    function () use ($teams) {
+        return [$teams[0]];
+    },
+    function () {
+        return [
+            'provider' => 'outline',
+            'api_key' => 'a',
+            'base_url' => 'https://a.example.com',
+            'provider_config_id' => 'cfg-a',
+        ];
+    },
+    function () use ($mbox) {
+        return $mbox;
+    },
+    function () {
+        return [
+            'provider' => 'outline',
+            'api_key' => 'b',
+            'base_url' => 'https://b.example.com',
+            'provider_config_id' => 'cfg-b',
+        ];
+    }
+);
+// Both return id 42 via same FakeProvider instance — searchConnections will call same hits twice
+$splitHits = $split->searchForTicket(new StubUser(10), $conv, 'x');
+expect('different configs keep both hits', count($splitHits['hits']) === 2);
+
+expect(
+    'dedupe key uses config id',
+    TeamAccess::dedupeConfigKey(['provider_config_id' => 'cfg-a', 'provider' => 'outline']) === 'cfg-a'
+);
+
 if ($failed) {
     fwrite(STDERR, "$failed failed\n");
     exit(1);

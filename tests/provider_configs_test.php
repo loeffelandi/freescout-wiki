@@ -116,6 +116,103 @@ $mig2 = ProviderConfigs::migrateFromLegacy($registry, function () {
 });
 expect('second migration no-op', ($mig2['created'] ?? -1) === 0);
 
+// Mailbox references
+if (!function_exists('encrypt')) {
+    function encrypt($value)
+    {
+        return 'enc:'.$value;
+    }
+}
+if (!function_exists('decrypt')) {
+    function decrypt($value)
+    {
+        if (strpos((string) $value, 'enc:') === 0) {
+            return substr($value, 4);
+        }
+        throw new RuntimeException('bad');
+    }
+}
+
+ProviderConfigs::useMemory([]);
+$mboxCfg = ProviderConfigs::upsert([
+    'label' => 'Mbox Outline',
+    'type' => 'outline',
+    'base_url' => 'https://knowledge.example.com',
+], $registry);
+$mboxConfigId = $mboxCfg['config']['id'];
+$otherCfg = ProviderConfigs::upsert([
+    'label' => 'Other',
+    'type' => 'outline',
+    'base_url' => 'https://other.example.com',
+], $registry);
+$otherId = $otherCfg['config']['id'];
+
+$boxBound = new class {
+    public $id = 7;
+    public $name = 'Support';
+    public $meta = [];
+
+    public function getMeta($k)
+    {
+        return $this->meta[$k] ?? null;
+    }
+
+    public function setMeta($k, $v)
+    {
+        $this->meta[$k] = $v;
+    }
+
+    public function save()
+    {
+    }
+};
+$boxBound->meta['wiki'] = [
+    'provider_config_id' => $mboxConfigId,
+    'provider' => 'outline',
+    'api_key' => 'enc:mbox-key',
+];
+$boxFree = new class {
+    public $id = 8;
+    public $name = 'Sales';
+    public $meta = [];
+
+    public function getMeta($k)
+    {
+        return $this->meta[$k] ?? null;
+    }
+
+    public function setMeta($k, $v)
+    {
+        $this->meta[$k] = $v;
+    }
+
+    public function save()
+    {
+    }
+};
+$loader = function () use ($boxBound, $boxFree) {
+    return [$boxBound, $boxFree];
+};
+
+$listed = ProviderConfigs::mailboxesForConfig($mboxConfigId, $loader);
+expect('mailbox listed for config', count($listed) === 1 && (int) $listed[0]['id'] === 7);
+expect('mailbox ref count', ProviderConfigs::countMailboxReferences($mboxConfigId, $loader) === 1);
+
+$attachable = ProviderConfigs::attachableMailboxes($mboxConfigId, $loader);
+expect('bound mailbox not attachable', count($attachable) === 1 && (int) $attachable[0]['id'] === 8);
+
+$delMbox = ProviderConfigs::delete($mboxConfigId, function () use ($mboxConfigId, $loader) {
+    return ProviderConfigs::countMailboxReferences($mboxConfigId, $loader);
+});
+expect('delete blocked by mailbox', $delMbox === 'in_use');
+
+// Rebind mailbox to other config (umhängen)
+$boxBound->meta['wiki']['provider_config_id'] = $otherId;
+$afterMove = ProviderConfigs::mailboxesForConfig($mboxConfigId, $loader);
+expect('mailbox moved off config', count($afterMove) === 0);
+$onOther = ProviderConfigs::mailboxesForConfig($otherId, $loader);
+expect('mailbox on other config', count($onOther) === 1);
+
 ProviderConfigs::clearMemory();
 
 if ($failed) {

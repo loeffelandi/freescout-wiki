@@ -8,6 +8,8 @@ Accepted
 
 Amends [11. Austauschbarer Knowledge-Provider](0011-austauschbarer-knowledge-provider.md)
 
+Amended by [17. Postfach neben Team](0017-postfach-neben-team.md)
+
 ## Kontext
 
 Die Wiki-Instanz hatte eine globale `wiki.base_url`. Mehrere Wissensbasen (z. B. zwei Outline-Hosts oder Outline und Docmost) ließen sich so nicht sauber betreiben. API-Keys lagen bereits pro Team; die Host-URL nicht.

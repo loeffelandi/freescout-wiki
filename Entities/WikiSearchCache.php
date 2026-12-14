@@ -12,6 +12,7 @@ class WikiSearchCache extends Model
     protected $fillable = [
         'conversation_id',
         'team_id',
+        'mailbox_id',
         'thread_id',
         'query',
         'hits_json',
@@ -39,7 +40,27 @@ class WikiSearchCache extends Model
     }
 
     /**
-     * Store or replace the search for one team and customer thread.
+     * Unique key attributes for one connection + customer thread.
+     * Team rows: mailbox_id = 0. Mailbox rows: team_id = 0.
+     *
+     * @param int $conversationId
+     * @param int $teamId
+     * @param int $threadId
+     * @param int $mailboxId
+     * @return array{conversation_id:int,team_id:int,mailbox_id:int,thread_id:int}
+     */
+    public static function uniqueAttributes($conversationId, $teamId, $threadId, $mailboxId = 0)
+    {
+        return [
+            'conversation_id' => (int) $conversationId,
+            'team_id' => (int) $teamId,
+            'mailbox_id' => (int) $mailboxId,
+            'thread_id' => (int) $threadId,
+        ];
+    }
+
+    /**
+     * Store or replace the search for one team/mailbox and customer thread.
      *
      * @param int $conversationId
      * @param int $teamId
@@ -47,15 +68,12 @@ class WikiSearchCache extends Model
      * @param string $query
      * @param array $hits
      * @param string|null $error
+     * @param int $mailboxId
      * @return WikiSearchCache
      */
-    public static function store($conversationId, $teamId, $threadId, $query, array $hits, $error = null)
+    public static function store($conversationId, $teamId, $threadId, $query, array $hits, $error = null, $mailboxId = 0)
     {
-        $row = static::firstOrNew([
-            'conversation_id' => (int) $conversationId,
-            'team_id' => (int) $teamId,
-            'thread_id' => (int) $threadId,
-        ]);
+        $row = static::firstOrNew(self::uniqueAttributes($conversationId, $teamId, $threadId, $mailboxId));
         $row->query = (string) $query;
         $row->hits_json = json_encode(array_values($hits));
         $row->fingerprint = self::fingerprintHits($hits);
@@ -69,33 +87,59 @@ class WikiSearchCache extends Model
      * @param int $conversationId
      * @param int $threadId
      * @param array<int, int> $teamIds
+     * @param array<int, int> $mailboxIds
+     * @return \Illuminate\Support\Collection
+     */
+    public static function forConnections($conversationId, $threadId, array $teamIds, array $mailboxIds = [])
+    {
+        $teamIds = array_values(array_filter(array_map('intval', $teamIds)));
+        $mailboxIds = array_values(array_filter(array_map('intval', $mailboxIds)));
+        if (!$teamIds && !$mailboxIds) {
+            return collect([]);
+        }
+
+        $query = static::where('conversation_id', (int) $conversationId)
+            ->where('thread_id', (int) $threadId);
+
+        $query->where(function ($q) use ($teamIds, $mailboxIds) {
+            if ($teamIds) {
+                $q->where(function ($inner) use ($teamIds) {
+                    $inner->whereIn('team_id', $teamIds)->where('mailbox_id', 0);
+                });
+            }
+            if ($mailboxIds) {
+                $method = $teamIds ? 'orWhere' : 'where';
+                $q->{$method}(function ($inner) use ($mailboxIds) {
+                    $inner->whereIn('mailbox_id', $mailboxIds)->where('team_id', 0);
+                });
+            }
+        });
+
+        return $query->get();
+    }
+
+    /**
+     * @param int $conversationId
+     * @param int $threadId
+     * @param array<int, int> $teamIds
      * @return \Illuminate\Support\Collection
      */
     public static function forTeams($conversationId, $threadId, array $teamIds)
     {
-        if (!$teamIds) {
-            return collect([]);
-        }
-
-        return static::where('conversation_id', (int) $conversationId)
-            ->where('thread_id', (int) $threadId)
-            ->whereIn('team_id', array_map('intval', $teamIds))
-            ->get();
+        return self::forConnections($conversationId, $threadId, $teamIds, []);
     }
 
     /**
-     * True when this team+thread was already searched (even with zero hits).
+     * True when this connection+thread was already searched (even with zero hits).
      *
      * @param int $conversationId
      * @param int $teamId
      * @param int $threadId
+     * @param int $mailboxId
      * @return bool
      */
-    public static function alreadySearched($conversationId, $teamId, $threadId)
+    public static function alreadySearched($conversationId, $teamId, $threadId, $mailboxId = 0)
     {
-        return static::where('conversation_id', (int) $conversationId)
-            ->where('team_id', (int) $teamId)
-            ->where('thread_id', (int) $threadId)
-            ->exists();
+        return static::where(self::uniqueAttributes($conversationId, $teamId, $threadId, $mailboxId))->exists();
     }
 }

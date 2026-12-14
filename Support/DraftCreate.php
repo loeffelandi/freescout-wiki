@@ -58,21 +58,33 @@ class DraftCreate
         $placeId = null,
         $customTitle = null,
         $customText = null,
-        $publish = false
+        $publish = false,
+        $mailboxId = 0
     ) {
         $access = new TeamAccess(app(ProviderRegistry::class));
         $connection = null;
-        foreach ($access->connectionsForUser($user) as $row) {
-            if ((int) $row['team_id'] !== (int) $teamId) {
+        $mailboxId = (int) $mailboxId;
+        $teamId = (int) $teamId;
+        if ($mailboxId > 0
+            && $conversation
+            && (int) ($conversation->mailbox_id ?? ($conversation->mailbox->id ?? 0)) !== $mailboxId) {
+            return ['ok' => false, 'error' => 'no_access', 'msg' => 'no_access'];
+        }
+        foreach ($access->connectionsForTicket($user, $conversation) as $row) {
+            if ($mailboxId > 0) {
+                if ((int) ($row['mailbox_id'] ?? 0) !== $mailboxId) {
+                    continue;
+                }
+            } elseif ((int) ($row['team_id'] ?? 0) !== $teamId) {
                 continue;
             }
-            $team = class_exists('\Team') ? \Team::findTeam((int) $teamId) : null;
-            $full = $team ? TeamConnection::get($team) : null;
+            $full = TicketPanel::fullConnection($row);
             if (!$full) {
                 continue;
             }
             $connection = array_merge($full, [
-                'team_id' => (int) $row['team_id'],
+                'team_id' => (int) ($row['team_id'] ?? 0),
+                'mailbox_id' => (int) ($row['mailbox_id'] ?? 0),
                 'team_name' => (string) $row['team_name'],
             ]);
             break;

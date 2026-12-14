@@ -100,18 +100,18 @@ Das System MUST den Wiki-Knopf aus dem Antwort-Editor (derselbe Einstieg wie `p1
 - **THEN** wird weiterhin der Deep-Link `#wiki-doc/…` eingefügt
 
 ### Requirement: Same-Origin-HTTPS-Prüfung für Share-URLs und Merker
-Das System MUST Share-URLs beim Speichern, Einfügen in den Antwort-Editor, Rendern in der Sidebar sowie beim Erkennen in gespeicherten ausgehenden Nachrichten (`conversation.user_replied` und `conversation.created_by_user`) auf `https://`-URLs derselben Origin wie `wiki.base_url` beschränken. Fremde Domains, `http://` oder unsichere Schemata MUST NOT als gesendeter Wiki-Share gespeichert oder in den Editor eingefügt werden.
+Das System MUST Share-URLs beim Speichern, Einfügen in den Antwort-Editor, Rendern in der Sidebar sowie beim Erkennen in gespeicherten ausgehenden Nachrichten (`conversation.user_replied` und `conversation.created_by_user`) auf `https://`-URLs derselben Origin wie die Base-URL des zugehörigen Provider-Eintrags beschränken. Fremde Domains, `http://` oder unsichere Schemata MUST NOT als gesendeter Wiki-Share gespeichert oder in den Editor eingefügt werden.
 
 #### Scenario: Fremde Share-URL in Kundenantwort ignoriert
 - **WHEN** eine Kundenantwort eine externe URL wie `https://other.example/s/abc123` oder `http://knowledge.example/s/abc123` enthält
 - **THEN** legt das System dafür keinen Eintrag in `wiki_share_sends` an
 
 #### Scenario: Eigene HTTPS-Share-URL erkannt
-- **WHEN** eine gespeicherte Kundenantwort oder ein neu erstelltes ausgehendes Ticket eine `https://`-Share-URL derselben Origin wie `wiki.base_url` enthält
+- **WHEN** eine gespeicherte Kundenantwort oder ein neu erstelltes ausgehendes Ticket eine `https://`-Share-URL derselben Origin wie die Base-URL des Team-Provider-Eintrags enthält
 - **THEN** speichert das System den Merker in `wiki_share_sends` mit begrenzten Feldlängen und zeigt ihn in der Sidebar an
 
 ### Requirement: Multi-Team-Fallback und Fehlertransparenz beim Teilen
-Wenn ein Agent Mitglied mehrerer Teams für denselben Provider ist und einen Share ohne eindeutige Team-Zuordnung (`team_id = 0`) oder für ein Dokument eines anderen seiner Teams prüft oder anlegt, MUST das System alle passenden Team-Verbindungen des Agenten durchprobieren. Schlägt die Share-Prüfung aufgrund von Zugriffs-, Authentifizierungs- oder Transportfehlern bei allen Verbindungen fehl, MUST das System einen Fehler zurückgeben und MUST NOT stattdessen den Dialog zum Neuanlegen anzeigen.
+Bei mehreren Team-Verbindungen MUST das System Shares ohne eindeutige `team_id` über alle Verbindungen des Agenten prüfen (jeweils mit Base-URL und Typ des Provider-Eintrags). Schlagen alle mit Zugriffs-, Auth- oder Transportfehler fehl, MUST ein Fehler zurück und MUST NOT der Dialog zum Neuanlegen gezeigt werden.
 
 #### Scenario: Aktiver Share liegt im zweiten Team
 - **WHEN** ein Agent in Team A und Team B ist, das Dokument nur über Team B erreichbar ist und mit `team_id = 0` geteilt wird
@@ -120,3 +120,29 @@ Wenn ein Agent Mitglied mehrerer Teams für denselben Provider ist und einen Sha
 #### Scenario: Fehler bei der Share-Prüfung wird gemeldet
 - **WHEN** der Provider bei der Prüfung auf bestehende Shares mit einem Authentifizierungs- oder Transportfehler antwortet
 - **THEN** gibt das System einen Fehler zurück und zeigt keinen „Freigabe anlegen“-Dialog an
+
+### Requirement: Share ohne Ablauffrist
+Wenn der gewählte Provider öffentliche Shares anlegen kann, aber keine Ablauffrist über die API setzt, MUST das System vor dem Anlegen warnen, dass der Link ohne automatisches Ablaufdatum öffentlich bleibt, bis er in der Wissensbasis widerrufen wird. Das System MUST NOT eine Tageszahl als wirksame Frist für diesen Provider darstellen. Neu angelegte Shares MUST ohne Suchmaschinen-Index und ohne Unterseiten entstehen.
+
+#### Scenario: Docmost ohne Frist
+- **WHEN** das Team Docmost gewählt hat, kein aktiver Share existiert und der Agent senden will
+- **THEN** sieht er die Warnung ohne wirksame Tagesfrist und es ist noch nichts veröffentlicht
+
+#### Scenario: Docmost bestätigt
+- **WHEN** der Agent die Warnung für Docmost bestätigt
+- **THEN** entsteht ein öffentlicher Share ohne Index und ohne Unterseiten und ohne vom Modul gesetztes Ablaufdatum
+
+#### Scenario: Docmost abbrechen
+- **WHEN** der Agent die Warnung für Docmost abbricht
+- **THEN** bleibt der Artikel ohne veröffentlichten Share
+
+### Requirement: Kein Customer-Share ohne API
+Wenn der gewählte Provider keinen Customer-Share anbietet, MUST das System das Anlegen und Einfügen eines Kundenlinks ausblenden. Suche, Lesen und Entwurf MUST nutzbar bleiben.
+
+#### Scenario: BookStack ohne Share
+- **WHEN** das Team BookStack gewählt hat und der Agent einen Artikel betrachtet
+- **THEN** fehlt die Funktion zum Kundenshare und Lesen bleibt möglich
+
+#### Scenario: Confluence ohne Share
+- **WHEN** das Team Confluence Cloud gewählt hat
+- **THEN** fehlt die Funktion zum Kundenshare

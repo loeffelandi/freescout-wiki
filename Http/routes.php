@@ -50,6 +50,21 @@ Route::group([
         'laroute' => true,
     ])->name('wiki.settings.attachable_teams');
 
+    Route::post('/wiki/settings/mailbox-save', [
+        'uses' => 'WikiSettingsAjaxController@saveMailbox',
+        'laroute' => true,
+    ])->name('wiki.settings.mailbox_save');
+
+    Route::post('/wiki/settings/mailbox-detach', [
+        'uses' => 'WikiSettingsAjaxController@detachMailbox',
+        'laroute' => true,
+    ])->name('wiki.settings.mailbox_detach');
+
+    Route::post('/wiki/settings/attachable-mailboxes', [
+        'uses' => 'WikiSettingsAjaxController@attachableMailboxes',
+        'laroute' => true,
+    ])->name('wiki.settings.attachable_mailboxes');
+
     Route::post('/wiki/ticket/panel', [
         'uses' => 'WikiTicketController@panel',
         'laroute' => true,
@@ -99,6 +114,11 @@ Route::group([
         'uses' => 'WikiTicketController@ask',
         'laroute' => true,
     ])->name('wiki.ticket.ask');
+
+    Route::post('/wiki/ticket/ask-history/delete', [
+        'uses' => 'WikiTicketController@askHistoryDelete',
+        'laroute' => true,
+    ])->name('wiki.ticket.ask_history_delete');
 
     Route::post('/wiki/ticket/ask-note', [
         'uses' => 'WikiTicketController@askNote',

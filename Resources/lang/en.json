@@ -12,6 +12,18 @@
     "Add provider": "Add provider",
     "Add team": "Add team",
     "Edit team": "Edit team",
+    "Add mailbox": "Add mailbox",
+    "Edit mailbox": "Edit mailbox",
+    "Mailboxes": "Mailboxes",
+    "No mailboxes attached yet.": "No mailboxes attached yet.",
+    "Remove this mailbox from the provider?": "Remove this mailbox from the provider?",
+    "This mailbox is already linked to another provider and will be moved.": "This mailbox is already linked to another provider and will be moved.",
+    "Teams module is not active.": "Teams module is not active.",
+    "Mailbox not found.": "Mailbox not found.",
+    "Choose team or mailbox": "Choose team or mailbox",
+    "No wiki connection for this ticket.": "No wiki connection for this ticket.",
+    "Cannot delete a provider that is still used by a team or mailbox.": "Cannot delete a provider that is still used by a team or mailbox.",
+    "Named entries with type and HTTPS base URL. Attach mailboxes and, when the Teams module is active, teams. Each attachment keeps its own API key.": "Named entries with type and HTTPS base URL. Attach mailboxes and, when the Teams module is active, teams. Each attachment keeps its own API key.",
     "Delete provider": "Delete provider",
     "Delete this knowledge provider?": "Delete this knowledge provider?",
     "Remove this team from the provider?": "Remove this team from the provider?",
@@ -176,12 +188,18 @@
     "System prompt": "System prompt",
     "Additional instructions for Wiki ask. Grounding to wiki excerpts and source citations are always enforced.": "Additional instructions for Wiki ask. Grounding to wiki excerpts and source citations are always enforced.",
     "Reset to Default": "Reset to Default",
+    "Browse": "Search",
     "Search": "Search",
     "Searching wiki and generating answer…": "Searching wiki and generating answer…",
     "Search terms": "Search terms",
     "Ask a question about the wiki…": "Ask a question about the wiki…",
     "Ask a question above to search the wiki and get a formatted answer with sources.": "Ask a question above to search the wiki and get a formatted answer with sources.",
-    "Show answer": "Show answer"
+    "Show answer": "Show answer",
+    "Ask from ticket": "Ask from ticket",
+    "Based on ticket": "Based on ticket",
+    "Regenerate": "Regenerate",
+    "Previous answers": "Previous answers",
+    "Remove from history": "Remove from history"
 }
 
 

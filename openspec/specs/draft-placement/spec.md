@@ -67,3 +67,14 @@ Das System MUST den Entwurf unveröffentlicht anlegen. Der Titel MUST der Betref
 #### Scenario: Am Ticket sichtbar
 - **WHEN** der Entwurf angelegt ist
 - **THEN** zeigt das Ticket ihn und der Agent erhält keine Bearbeitung in der Wissensbasis
+
+### Requirement: Best-effort-Entwurf ohne Draft-API
+Wenn die Wiki-API des gewählten Providers keinen unveröffentlichten Entwurf unterstützt, MUST der Provider eine neue Seite best-effort anlegen. Das System MUST dieses Verhalten als Beta-Limit kenntlich machen. Titel und Ticket-Inhalt MUST wie beim normalen Entwurf gesetzt werden.
+
+#### Scenario: Provider ohne Draft-Status
+- **WHEN** der Agent bei einem Beta-Provider ohne Draft-API einen Entwurf anlegt
+- **THEN** entsteht ein neuer Eintrag mit Betreff-Titel und Ticket-Inhalt, und das Limit ist als Beta erkenbar
+
+#### Scenario: Confluence mit Draft
+- **WHEN** das Team Confluence Cloud gewählt hat und die API einen Draft-Status anbietet
+- **THEN** legt das System den Entwurf mit Draft-Status an

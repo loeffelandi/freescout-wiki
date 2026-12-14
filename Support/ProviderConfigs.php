@@ -184,7 +184,7 @@ class ProviderConfigs
         }
         $refs = $referenceCounter
             ? (int) call_user_func($referenceCounter, $id)
-            : self::countTeamReferences($id);
+            : self::countReferences($id);
         if ($refs > 0) {
             return 'in_use';
         }
@@ -206,6 +206,29 @@ class ProviderConfigs
     public static function countTeamReferences($id)
     {
         return count(self::teamsForConfig($id));
+    }
+
+    /**
+     * Count FreeScout mailboxes that reference this config id.
+     *
+     * @param string $id
+     * @param callable|null $mailboxesLoader function(): list of mailboxes
+     * @return int
+     */
+    public static function countMailboxReferences($id, $mailboxesLoader = null)
+    {
+        return count(self::mailboxesForConfig($id, $mailboxesLoader));
+    }
+
+    /**
+     * Teams + mailboxes that reference this config id.
+     *
+     * @param string $id
+     * @return int
+     */
+    public static function countReferences($id)
+    {
+        return self::countTeamReferences($id) + self::countMailboxReferences($id);
     }
 
     /**
@@ -276,6 +299,102 @@ class ProviderConfigs
         }
 
         return $out;
+    }
+
+    /**
+     * Mailboxes bound to a named provider config (no API keys).
+     *
+     * @param string $id
+     * @param callable|null $mailboxesLoader function(): list of mailboxes with getMeta
+     * @return array<int, array{id:int,name:string,has_key:bool,draft_mode:string,draft_place_type:string,draft_place_id:string,draft_publish_policy:string}>
+     */
+    public static function mailboxesForConfig($id, $mailboxesLoader = null)
+    {
+        $id = trim((string) $id);
+        if ($id === '') {
+            return [];
+        }
+        $mailboxes = $mailboxesLoader
+            ? call_user_func($mailboxesLoader)
+            : self::defaultMailboxes();
+        if (!is_array($mailboxes) && !($mailboxes instanceof \Traversable)) {
+            return [];
+        }
+        $out = [];
+        foreach ($mailboxes as $mailbox) {
+            $meta = method_exists($mailbox, 'getMeta') ? $mailbox->getMeta(TeamConnection::META_KEY) : null;
+            if (!is_array($meta)) {
+                continue;
+            }
+            $cid = isset($meta['provider_config_id']) ? (string) $meta['provider_config_id'] : '';
+            if ($cid !== $id) {
+                continue;
+            }
+            $connection = MailboxConnection::get($mailbox);
+            $public = MailboxConnection::publicView($connection);
+            $out[] = [
+                'id' => (int) (isset($mailbox->id) ? $mailbox->id : 0),
+                'name' => isset($mailbox->name) ? (string) $mailbox->name : (string) (isset($mailbox->id) ? $mailbox->id : ''),
+                'has_key' => $public ? !empty($public['has_key']) : false,
+                'draft_mode' => $public ? (string) $public['draft_mode'] : '',
+                'draft_place_type' => $public ? (string) $public['draft_place_type'] : '',
+                'draft_place_id' => $public ? (string) $public['draft_place_id'] : '',
+                'draft_publish_policy' => $public ? (string) $public['draft_publish_policy'] : '',
+            ];
+        }
+
+        return $out;
+    }
+
+    /**
+     * Mailboxes available to attach (not already on this config).
+     *
+     * @param string $configId
+     * @param callable|null $mailboxesLoader
+     * @return array<int, array{id:int,name:string,bound_config_id:string}>
+     */
+    public static function attachableMailboxes($configId = '', $mailboxesLoader = null)
+    {
+        $configId = trim((string) $configId);
+        $mailboxes = $mailboxesLoader
+            ? call_user_func($mailboxesLoader)
+            : self::defaultMailboxes();
+        if (!is_array($mailboxes) && !($mailboxes instanceof \Traversable)) {
+            return [];
+        }
+        $out = [];
+        foreach ($mailboxes as $mailbox) {
+            $meta = method_exists($mailbox, 'getMeta') ? $mailbox->getMeta(TeamConnection::META_KEY) : null;
+            $bound = '';
+            if (is_array($meta) && !empty($meta['provider_config_id'])) {
+                $bound = (string) $meta['provider_config_id'];
+            }
+            if ($configId !== '' && $bound === $configId) {
+                continue;
+            }
+            $out[] = [
+                'id' => (int) (isset($mailbox->id) ? $mailbox->id : 0),
+                'name' => isset($mailbox->name) ? (string) $mailbox->name : (string) (isset($mailbox->id) ? $mailbox->id : ''),
+                'bound_config_id' => $bound,
+            ];
+        }
+
+        return $out;
+    }
+
+    /**
+     * @return array
+     */
+    protected static function defaultMailboxes()
+    {
+        if (!class_exists('\App\Mailbox')) {
+            return [];
+        }
+        try {
+            return \App\Mailbox::all()->all();
+        } catch (\Throwable $e) {
+            return [];
+        }
     }
 
     /**

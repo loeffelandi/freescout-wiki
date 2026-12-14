@@ -7,33 +7,37 @@ Ein FreeScout-Team sieht die Dokumente einer Gruppe, weil ein Service-Account nu
 ## Requirements
 
 ### Requirement: Verbindung am Team
-Das System MUST am Team Provider und den API-Schlüssel des Service-Accounts verschlüsselt speichern. Die Basis-URL des Providers MUST einmal für die Instanz gelten. Der Service-Account MUST NOT ein FreeScout-Benutzer oder Team-Mitglied werden. Eingaben im API-Key-Feld, die wie eine URL aussehen, MUST beim Speichern abgelehnt werden.
+Das System MUST am Team einen Verweis auf einen angelegten Provider-Eintrag und den API-Schlüssel des Service-Accounts verschlüsselt speichern. Die Base-URL MUST aus dem gewählten Provider-Eintrag kommen und MUST NOT als globale Instanz-URL für alle Teams gelten. Der Service-Account MUST NOT ein FreeScout-Benutzer oder Team-Mitglied werden. Eingaben im API-Key-Feld, die wie eine URL aussehen, MUST beim Speichern abgelehnt werden.
 
 #### Scenario: Speichern
-- **WHEN** ein Admin am Team Outline und einen API-Schlüssel speichert
-- **THEN** gelten diese Werte für Agenten in diesem Team
+- **WHEN** ein Admin am Team einen angelegten Provider-Eintrag und einen API-Schlüssel speichert
+- **THEN** gelten Eintrag (Typ + Base-URL) und Schlüssel für Agenten in diesem Team
 
 #### Scenario: Kein FreeScout-Benutzer
 - **WHEN** der Schlüssel gespeichert wird
 - **THEN** entsteht kein Benutzer und keine Team-Mitgliedschaft
 
 #### Scenario: Unvollständige Verbindung
-- **WHEN** ein Admin speichert, ohne Provider oder Schlüssel
+- **WHEN** ein Admin speichert, ohne Provider-Eintrag oder Schlüssel
 - **THEN** lehnt das System das Speichern ab
 
 #### Scenario: URL im API-Key-Feld abgelehnt
 - **WHEN** ein Admin eine `https://`-URL statt eines API-Schlüssels in das API-Key-Feld einträgt und speichert
 - **THEN** lehnt das System das Speichern mit einer verständlichen Fehlermeldung ab
 
+#### Scenario: Unbekannter Eintrag abgelehnt
+- **WHEN** ein Admin eine ID speichert, die keinem Provider-Eintrag entspricht
+- **THEN** lehnt das System das Speichern ab
+
 ### Requirement: Basis-URL erzwingt HTTPS
-Die konfigurierte Basis-URL MUST beim Speichern und vor jedem ausgehenden Provider-Aufruf mit `https://` beginnen. Nicht-HTTPS-URLs MUST abgelehnt werden und MUST NOT für ausgehende Aufrufe mit einem API-Schlüssel verwendet werden.
+Die Base-URL eines Provider-Eintrags MUST beim Speichern des Eintrags und vor jedem ausgehenden Provider-Aufruf mit `https://` beginnen. Nicht-HTTPS-URLs MUST abgelehnt werden und MUST NOT für ausgehende Aufrufe mit einem API-Schlüssel verwendet werden.
 
 #### Scenario: HTTP-URL beim Speichern abgelehnt
-- **WHEN** ein Admin eine Basis-URL mit `http://` speichern will
+- **WHEN** ein Admin eine Base-URL mit `http://` am Provider-Eintrag speichern will
 - **THEN** lehnt das System das Speichern ab und übernimmt die URL nicht
 
 #### Scenario: Ungültige Basis-URL zur Laufzeit blockiert
-- **WHEN** in den Einstellungen eine Basis-URL ohne `https://`-Schema steht und eine Suche oder ein Lesezugriff startet
+- **WHEN** am gewählten Provider-Eintrag eine Base-URL ohne `https://`-Schema steht und eine Suche oder ein Lesezugriff startet
 - **THEN** führt das System keinen ausgehenden Aufruf mit dem API-Schlüssel aus und meldet einen Konfigurationsfehler
 
 ### Requirement: Strenges Entschlüsseln ohne Rohwert-Fallback
@@ -76,3 +80,29 @@ Das System MUST den API-Schlüssel nicht an den Browser ausliefern und MUST Schl
 #### Scenario: Ausnahme bei Provider-Aufruf
 - **WHEN** während eines Provider-Aufrufs eine unerwartete Ausnahme geloggt wird
 - **THEN** enthält der geloggte Stack-Trace weder den vollständigen API-Schlüssel noch dessen Prefix
+
+### Requirement: Credential-Format pro Provider
+Das System MUST am Team weiterhin einen verschlüsselten API-Schlüssel speichern. Das erwartete Format MUST vom gewählten Provider abhängen: Docmost ein Bearer-API-Key; BookStack `tokenId:tokenSecret`; Confluence Cloud `email:apiToken`. Die Team-UI MUST das erwartete Format und den Beta-Status des gewählten Providers anzeigen.
+
+#### Scenario: BookStack-Hinweis
+- **WHEN** ein Admin BookStack als Provider wählt
+- **THEN** zeigt die Team-Seite den Hinweis auf das Format `tokenId:tokenSecret` und den Beta-Status
+
+#### Scenario: Confluence-Hinweis
+- **WHEN** ein Admin Confluence Cloud als Provider wählt
+- **THEN** zeigt die Team-Seite den Hinweis auf das Format `email:apiToken` und den Beta-Status
+
+#### Scenario: Docmost Enterprise-Hinweis
+- **WHEN** ein Admin Docmost als Provider wählt
+- **THEN** zeigt die Team-Seite den Hinweis, dass offizielle API-Keys eine Enterprise-Funktion sind, und den Beta-Status
+
+### Requirement: Team wählt nur angelegte Provider
+Die Team-UI MUST nur Provider-Einträge anbieten, die in den Wiki-Einstellungen existieren. Das System MUST NOT den reinen Registry-Typ ohne Eintrag als alleinige Team-Auswahl anbieten.
+
+#### Scenario: Kein Eintrag angelegt
+- **WHEN** noch kein Provider-Eintrag existiert
+- **THEN** kann das Team keine gültige Wiki-Verbindung speichern und die UI weist darauf hin
+
+#### Scenario: Auswahl zeigt Namen
+- **WHEN** zwei Einträge angelegt sind
+- **THEN** sieht der Admin deren Anzeigenamen (nicht nur den Roh-Typ) in der Team-Auswahl

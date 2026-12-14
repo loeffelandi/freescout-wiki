@@ -17,13 +17,6 @@ Das System MUST eine Wissensbasis nur über den Provider ansprechen, der am Team
 - **WHEN** der gewählte Provider keinen Kundenlink anbietet
 - **THEN** fehlt die Funktion zum Senden und die übrigen Provider-Funktionen bleiben nutzbar
 
-### Requirement: Outline ist der erste Provider
-Das System MUST in diesem Change den Outline-Provider mitliefern und keinen weiteren Provider implementieren.
-
-#### Scenario: Nur Outline wählbar
-- **WHEN** ein Admin den Provider am Team wählt
-- **THEN** ist Outline der einzige angebotene Provider
-
 ### Requirement: Provider rendert den Dokumentkörper
 Jeder Knowledge-Provider MUST den Rohtext eines gelesenen Dokuments in sicheres HTML umwandeln. Der Kern MUST dafür keinen eigenen Markdown-Pfad für einen bestimmten Anbieter verwenden.
 
@@ -105,3 +98,50 @@ Der Outline-Renderer MUST literale `\n`-Sequenzen innerhalb von Code-Blöcken un
 #### Scenario: Fremde URL mit /doc/-Pfad
 - **WHEN** ein Dokument auf eine externe Domain mit `/doc/` im Pfad verlinkt, die nicht der konfigurierten Wiki-Basis-URL entspricht
 - **THEN** bleibt der Link ein normaler externer Link und wird nicht auf `#wiki-doc/` umgeschrieben
+
+### Requirement: Registrierte Beta-Provider
+Das System MUST die Provider Docmost, BookStack und Confluence Cloud in der Registry anbieten. Jeder dieser Provider MUST als Beta gekennzeichnet sein. Outline MUST NOT als Beta gelten.
+
+#### Scenario: Admin sieht Beta-Anbieter
+- **WHEN** ein Admin den Provider am Team wählt
+- **THEN** erscheinen Outline sowie Docmost, BookStack und Confluence Cloud, und die drei neuen sind als Beta erkenbar
+
+#### Scenario: Outline ohne Beta
+- **WHEN** Outline gewählt ist
+- **THEN** trägt Outline keine Beta-Kennzeichnung
+
+### Requirement: Beta-Provider erfüllen den Kernvertrag
+Jeder Beta-Provider MUST Verbindungstest, Suche, Lesen, beschreibbaren Baum und Entwurf-Anlage über die Provider-Schnittstelle anbieten. Das System MUST diese Aufrufe nur über den am Team gewählten Provider ausführen.
+
+#### Scenario: Suche über Docmost
+- **WHEN** das Team Docmost gewählt hat und der Agent sucht
+- **THEN** geht die Suche an den Docmost-Provider und nicht an Outline
+
+#### Scenario: Lesen über BookStack
+- **WHEN** das Team BookStack gewählt hat und der Agent ein Dokument öffnet
+- **THEN** liefert der BookStack-Provider Titel, Körper und gerendertes HTML
+
+### Requirement: Beta-Rendering isoliert und bereinigt
+Jeder Beta-Provider MUST seinen Dokumentkörper in bereinigtes HTML umwandeln und eine eigene Reader-Stilklasse liefern. Das System MUST NOT Outline-Flavor-Rendering auf Beta-Provider anwenden.
+
+#### Scenario: Eigene Reader-Klasse
+- **WHEN** ein Beta-Provider einen Artikel rendert
+- **THEN** trägt der Reader die Stilklasse dieses Providers und nicht `wiki-provider-outline`
+
+### Requirement: Transport mit konfigurierbarem Auth und GET
+Der serverseitige HTTP-Transport MUST neben JSON-POST mit Bearer-Auth auch JSON-GET und Aufrufe mit einem vom Caller gesetzten Authorization-Header unterstützen. HTTPS-Zwang, kein automatisches Folgen von Weiterleitungen und Timeouts MUST gelten.
+
+#### Scenario: GET mit Token-Header
+- **WHEN** ein Provider einen HTTPS-GET mit nicht-Bearer-Authorization ausführt
+- **THEN** sendet der Transport genau diesen Header und folgt keiner Weiterleitung
+
+#### Scenario: HTTP weiterhin abgelehnt
+- **WHEN** der Transport mit einer `http://`-URL aufgerufen wird
+- **THEN** bricht er vor dem Verbindungsaufbau ab und überträgt keinen Authorization-Header
+
+### Requirement: Tech-Doku für Provider
+Das Modul MUST eine Tech-Doku bereitstellen, die Vertrag, Credential-Formate, Beta-Status, bekannte Lücken und die Bitte um Tests durch Personen mit Instanz-Zugriff beschreibt.
+
+#### Scenario: Doku erreichbar
+- **WHEN** ein Beitragender die Provider-Tech-Doku öffnet
+- **THEN** findet er Credential-Formate, Beta-Hinweis und Aufruf zu Tests oder PRs

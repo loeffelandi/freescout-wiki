@@ -68,6 +68,33 @@
     color: var(--fs-text-muted, #6A6A62);
     pointer-events: none;
 }
+.wiki-sidebar .wiki-sidebar-tabs {
+    display: flex;
+    margin-bottom: 10px;
+}
+.wiki-sidebar .wiki-sidebar-tabs > li {
+    flex: 1 1 50%;
+    text-align: center;
+}
+.wiki-sidebar .wiki-sidebar-tabs > li > a {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    width: 100%;
+    padding: 6px 8px;
+    font-size: 12px;
+}
+.wiki-sidebar .wiki-sidebar-tabs > li > a .glyphicon,
+.wiki-modal-tabs > li > a .glyphicon {
+    top: 0;
+    font-size: 12px;
+}
+.wiki-modal-tabs > li > a {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
 .wiki-sidebar .wiki-drafts {
     margin-top: 4px;
 }
@@ -75,21 +102,149 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 4px;
+    gap: 6px;
 }
-.wiki-sidebar .wiki-ask-answer {
+.wiki-ask-actions .btn,
+.wiki-modal-ask-actions .btn,
+.wiki-ask-result-actions .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+}
+.wiki-ask-actions .btn .glyphicon,
+.wiki-modal-ask-actions .btn .glyphicon,
+.wiki-ask-result-actions .btn .glyphicon {
+    top: 0;
+    line-height: 1;
+}
+.wiki-sidebar .wiki-ask-result {
     margin-top: 8px;
-    padding: 8px 10px;
+}
+.wiki-sidebar .wiki-ask-query {
+    margin-bottom: 6px;
+}
+.wiki-sidebar .wiki-ask-answer,
+.wiki-sidebar .wiki-ask-answer.wiki-reader-body {
+    padding: 12px 14px;
     border: 1px solid var(--fs-border, #ddd);
-    border-radius: 4px;
-    background: var(--fs-hover, #F3F1E4);
-    white-space: pre-wrap;
+    border-radius: 5px;
+    background: var(--fs-surface, #fff);
     font-size: 13px;
-    line-height: 1.4;
+    line-height: 1.5;
+    max-height: 360px;
+    overflow-y: auto;
+    white-space: normal;
+    word-wrap: break-word;
+}
+.wiki-sidebar .wiki-ask-answer > :first-child {
+    margin-top: 0;
+}
+.wiki-sidebar .wiki-ask-answer > :last-child {
+    margin-bottom: 0;
+}
+.wiki-sidebar .wiki-ask-answer p,
+.wiki-sidebar .wiki-ask-answer ul,
+.wiki-sidebar .wiki-ask-answer ol {
+    margin: 0 0 0.65em;
+}
+.wiki-sidebar .wiki-ask-answer ul,
+.wiki-sidebar .wiki-ask-answer ol {
+    padding-left: 1.3em;
+}
+.wiki-sidebar .wiki-ask-answer a[href^="#wiki-doc/"] {
+    color: var(--fs-link, #FF6800);
+    cursor: pointer;
+}
+.wiki-sidebar .wiki-ask-result-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    margin-top: 8px;
 }
 .wiki-sidebar .wiki-ask-sources {
     margin: 8px 0 0;
-    padding-left: 1.2em;
+    padding: 10px 12px;
+    border: 1px solid var(--fs-border, #ddd);
+    border-radius: 5px;
+    background: var(--fs-hover, #F3F1E4);
+}
+.wiki-ask-history {
+    margin-top: 12px;
+}
+.wiki-ask-history-head {
+    font-weight: 600;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--fs-text-muted, #6A6A62);
+    margin-bottom: 6px;
+}
+.wiki-ask-history-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 180px;
+    overflow-y: auto;
+}
+.wiki-ask-history-item {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    border: 1px solid var(--fs-border, #ddd);
+    border-radius: 4px;
+    background: var(--fs-surface, #fff);
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.wiki-ask-history-item.is-active {
+    border-color: var(--fs-link, #FF6800);
+    background: var(--fs-hover, #F3F1E4);
+}
+.wiki-ask-history-pick {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 8px;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+}
+.wiki-ask-history-label {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.wiki-ask-history-time {
+    flex: 0 0 auto;
+    font-size: 11px;
+    color: var(--fs-text-muted, #6A6A62);
+}
+.wiki-ask-history-remove {
+    flex: 0 0 auto;
+    border: 0;
+    background: transparent;
+    color: var(--fs-text-muted, #6A6A62);
+    padding: 4px 7px;
+    font-size: 14px;
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0.65;
+}
+.wiki-ask-history-remove:hover {
+    opacity: 1;
+    color: var(--fs-text, #1A1A1A);
 }
 .wiki-draft-modal .wiki-draft-team-list > li,
 .wiki-draft-modal .wiki-draft-place-list > li {
@@ -337,13 +492,43 @@
 .wiki-modal-ask-status {
     margin-top: 8px;
 }
+.wiki-ask-status {
+    margin: 8px 0 0;
+}
+.wiki-ask-loading {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+}
+.wiki-spinner {
+    display: inline-block;
+    flex: 0 0 auto;
+    width: 22px;
+    height: 22px;
+    border: 2.5px solid rgba(128, 128, 128, 0.25);
+    border-top-color: var(--fs-link, #FF6800);
+    border-radius: 50%;
+    animation: wiki-spin 0.7s linear infinite;
+}
+.wiki-modal-ask-loading-box {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 76px;
+}
+@keyframes wiki-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
 .wiki-modal-ask-result {
     flex: 1 1 auto;
     min-height: 0;
     overflow: auto;
     padding-right: 4px;
 }
-.wiki-modal .wiki-modal-ask-answer {
+.wiki-modal .wiki-modal-ask-answer,
+.wiki-modal .wiki-modal-ask-answer.wiki-reader-body {
     flex: none;
     overflow: visible;
     padding: 14px 16px;
@@ -351,6 +536,9 @@
     border-radius: 6px;
     background: var(--fs-surface, #fff);
     margin-bottom: 14px;
+}
+.wiki-modal .wiki-modal-ask-answer > :last-child {
+    margin-bottom: 0;
 }
 .wiki-modal-ask-sources {
     padding: 12px 14px;

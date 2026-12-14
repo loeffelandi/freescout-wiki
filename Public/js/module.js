@@ -12,8 +12,11 @@
         textarea: null,
         pendingHtml: null
     };
+    var askHistory = [];
     var askState = {
         question: '',
+        fromTicket: false,
+        lastKey: '',
         answer: '',
         answerHtml: '',
         sources: [],
@@ -256,6 +259,7 @@
             .attr('data-provider', provider)
             .attr('data-document-id', hit.id || '')
             .attr('data-team-id', hit.team_id || 0)
+            .attr('data-mailbox-id', hit.mailbox_id || 0)
             .attr('data-title', hit.title || '')
             .attr('data-collection', hit.collection || '')
             .attr('data-url', hit.url || '')
@@ -296,6 +300,7 @@
             provider: $ctx.attr('data-provider') || $ctx.data('provider') || 'outline',
             document_id: $ctx.attr('data-document-id') || $ctx.data('document-id') || '',
             team_id: $ctx.attr('data-team-id') || $ctx.data('team-id') || 0,
+            mailbox_id: $ctx.attr('data-mailbox-id') || $ctx.data('mailbox-id') || 0,
             title: $ctx.attr('data-title') || $ctx.data('title') || '',
             collection: $ctx.attr('data-collection') || $ctx.data('collection') || '',
             url: $ctx.attr('data-url') || $ctx.data('url') || ''
@@ -531,6 +536,9 @@
             if (String($el.data('manual')) === '1') {
                 return;
             }
+            if (data.thread_id) {
+                $el.attr('data-thread-id', data.thread_id);
+            }
             if (data.fingerprint && data.fingerprint === String($el.data('fingerprint'))) {
                 return;
             }
@@ -546,6 +554,13 @@
             post($el.data('panel-url')).done(function (data) {
                 if (!data || !data.allowed) {
                     return;
+                }
+                if (data.thread_id) {
+                    $el.attr('data-thread-id', data.thread_id);
+                }
+                if ($.isArray(data.ask_history) && !askState.loading) {
+                    setAskHistory(data.ask_history);
+                    renderAskModal($openModal);
                 }
                 $el.data('fingerprint', data.fingerprint || '');
                 setHits(data.hits || []);
@@ -572,6 +587,11 @@
         return String($el.attr('data-ask-enabled') || $el.data('ask-enabled') || '') === '1';
     }
 
+    function askFromTicketEnabled() {
+        var $el = root();
+        return String($el.attr('data-ask-from-ticket-enabled') || $el.data('ask-from-ticket-enabled') || '') === '1';
+    }
+
     function setModalTab($modal, tab) {
         $modal = $modal || $openModal;
         if (!$modal || !$modal.length) {
@@ -588,60 +608,28 @@
         }
     }
 
-    function renderAskModal($modal) {
-        $modal = $modal || $openModal;
-        if (!$modal || !$modal.length) {
+    function askLoadingHtml(label) {
+        return '<span class="wiki-spinner" role="status" aria-label="' + escapeAttr(label || 'Loading…') + '"></span>';
+    }
+
+    function askMetaText() {
+        var $el = root();
+        var metaParts = [];
+        if (askState.fromTicket) {
+            metaParts.push($el.data('ask-ticket-source-label') || 'Based on ticket');
+        }
+        if (askState.searchQuery) {
+            var qLabel = $el.data('ask-search-query-label') || 'Search terms';
+            metaParts.push(qLabel + ': ' + askState.searchQuery);
+        }
+        return metaParts.join(' · ');
+    }
+
+    function renderAskSources($sources) {
+        if (!$sources || !$sources.length) {
             return;
         }
         var $el = root();
-        var $input = $modal.find('.wiki-modal-ask-input');
-        var $btn = $modal.find('.wiki-modal-ask-submit');
-        var $note = $modal.find('.wiki-modal-ask-note');
-        var $status = $modal.find('.wiki-modal-ask-status');
-        var $query = $modal.find('.wiki-modal-ask-query');
-        var $ans = $modal.find('.wiki-modal-ask-answer');
-        var $sources = $modal.find('.wiki-modal-ask-sources');
-
-        if (askState.question && $.trim($input.val() || '') !== askState.question) {
-            $input.val(askState.question);
-        } else if (!askState.question && !$.trim($input.val() || '')) {
-            $input.val($('#wiki-ask-input').val() || '');
-        }
-
-        $btn.prop('disabled', !!askState.loading);
-        $('#wiki-ask-submit').prop('disabled', !!askState.loading);
-
-        if (askState.loading) {
-            $status.removeClass('hide text-danger').addClass('text-muted')
-                .text($el.data('ask-loading-label') || 'Loading…');
-        } else if (askState.error) {
-            $status.removeClass('hide text-muted').addClass('text-danger')
-                .text(askState.error);
-        } else {
-            $status.addClass('hide').removeClass('text-danger text-muted').text('');
-        }
-
-        if (askState.searchQuery) {
-            var qLabel = $el.data('ask-search-query-label') || 'Search terms';
-            $query.removeClass('hide').text(qLabel + ': ' + askState.searchQuery);
-        } else {
-            $query.addClass('hide').text('');
-        }
-
-        if (askState.answerHtml) {
-            $ans.html(askState.answerHtml);
-            $note.removeClass('hide').prop('disabled', !!askState.loading);
-            $('#wiki-ask-open-last').removeClass('hide');
-        } else if (askState.answer) {
-            $ans.html($('<div/>').text(askState.answer).html().replace(/\n/g, '<br>'));
-            $note.removeClass('hide').prop('disabled', !!askState.loading);
-            $('#wiki-ask-open-last').removeClass('hide');
-        } else {
-            var hint = $el.data('ask-empty-hint-label') || '';
-            $ans.html('<span class="wiki-reader-placeholder">' + escapeAttr(hint) + '</span>');
-            $note.addClass('hide');
-        }
-
         $sources.empty();
         if (askState.sources && askState.sources.length) {
             var sourcesLabel = $el.data('ask-sources-label') || 'Sources';
@@ -653,6 +641,7 @@
                 var title = src.title || src.id || '';
                 var provider = src.provider || 'outline';
                 var teamId = src.team_id || 0;
+                var mailboxId = src.mailbox_id || 0;
                 var docId = src.id || '';
                 var col = collectionLabel(src.collection);
                 var openUrl = src.open_url || '';
@@ -667,6 +656,7 @@
                 $('<a href="#" class="wiki-ask-source-open"/>')
                     .attr('data-provider', provider)
                     .attr('data-team-id', teamId)
+                    .attr('data-mailbox-id', mailboxId)
                     .attr('data-document-id', docId)
                     .attr('data-title', title)
                     .attr('data-collection', src.collection || '')
@@ -695,31 +685,374 @@
         }
     }
 
-    function runAsk(explicitQuestion) {
+    function normalizeAskQuestion(q) {
+        return $.trim(q || '').replace(/\s+/g, ' ').toLowerCase();
+    }
+
+    function currentThreadId() {
         var $el = root();
-        if (!askEnabled()) {
+        return Number($el.attr('data-thread-id') || $el.data('thread-id') || 0);
+    }
+
+    function setAskHistory(list) {
+        if (!$.isArray(list)) {
+            askHistory = [];
             return;
         }
-        var raw = typeof explicitQuestion === 'string'
-            ? explicitQuestion
-            : ($('#wiki-ask-input').val() || '');
-        var question = $.trim(raw);
-        if (!question) {
+        askHistory = list.filter(function (item) {
+            return item && typeof item === 'object' && (item.key || item.request_hash) && (item.answerHtml || item.answer_html || item.answer);
+        }).map(function (item) {
+            var key = String(item.key || item.request_hash || '');
+            return {
+                id: Number(item.id || 0),
+                key: key,
+                request_hash: String(item.request_hash || key),
+                from_ticket: !!(item.from_ticket || item.fromTicket),
+                thread_id: Number(item.thread_id || 0),
+                question: String(item.question || ''),
+                search_query: String(item.search_query || ''),
+                answer: String(item.answer || ''),
+                answer_html: String(item.answer_html || item.answerHtml || ''),
+                sources: $.isArray(item.sources) ? item.sources : [],
+                updated_ts: Number(item.updated_ts || 0)
+            };
+        });
+    }
+
+    function initialAskHistory() {
+        var raw = root().attr('data-ask-history');
+        if (!raw) {
+            return [];
+        }
+        try {
+            var parsed = JSON.parse(raw);
+            return $.isArray(parsed) ? parsed : [];
+        } catch (err) {
+            return [];
+        }
+    }
+
+    function findAskHistoryByKey(key) {
+        if (!key) {
+            return null;
+        }
+        for (var i = 0; i < askHistory.length; i++) {
+            if (askHistory[i] && askHistory[i].key === key) {
+                return askHistory[i];
+            }
+        }
+        return null;
+    }
+
+    function findAskHistoryByQuestion(question) {
+        var norm = normalizeAskQuestion(question);
+        if (!norm) {
+            return null;
+        }
+        for (var i = 0; i < askHistory.length; i++) {
+            var item = askHistory[i];
+            if (item && !item.from_ticket && normalizeAskQuestion(item.question) === norm) {
+                return item;
+            }
+        }
+        return null;
+    }
+
+    function findAskHistoryForTicket() {
+        var tid = currentThreadId();
+        for (var i = 0; i < askHistory.length; i++) {
+            var item = askHistory[i];
+            if (item && item.from_ticket && Number(item.thread_id || 0) === tid) {
+                return item;
+            }
+        }
+        return null;
+    }
+
+    function upsertAskEntry(entry) {
+        if (!entry || typeof entry !== 'object') {
+            return null;
+        }
+        var entryKey = String(entry.key || entry.request_hash || '');
+        setAskHistory([entry].concat(askHistory.filter(function (item) {
+            return item && item.key !== entryKey;
+        })));
+        return askHistory[0] || null;
+    }
+
+    function applyAskEntry(entry, options) {
+        if (!entry) {
             return;
         }
-        askState.question = question;
+        var fillInput = !(options && options.fillInput === false);
+        askState.fromTicket = !!entry.from_ticket;
+        askState.lastKey = String(entry.key || entry.request_hash || '');
+        askState.answer = String(entry.answer || '');
+        askState.answerHtml = String(entry.answer_html || '');
+        askState.sources = $.isArray(entry.sources) ? entry.sources : [];
+        askState.searchQuery = String(entry.search_query || '');
+        askState.error = '';
+        askState.loading = false;
+        if (fillInput && !entry.from_ticket) {
+            askState.question = String(entry.question || '');
+            $('#wiki-ask-input').val(askState.question);
+            if ($openModal && $openModal.length) {
+                $openModal.find('.wiki-modal-ask-input').val(askState.question);
+            }
+        }
+        renderAskModal($openModal);
+    }
+
+    function formatAskTime(ts) {
+        if (!ts) {
+            return '';
+        }
+        var d = new Date(ts);
+        if (isNaN(d.getTime())) {
+            return '';
+        }
+        var now = new Date();
+        var hh = ('0' + d.getHours()).slice(-2);
+        var mm = ('0' + d.getMinutes()).slice(-2);
+        if (d.getFullYear() === now.getFullYear()
+            && d.getMonth() === now.getMonth()
+            && d.getDate() === now.getDate()) {
+            return hh + ':' + mm;
+        }
+        var dd = ('0' + d.getDate()).slice(-2);
+        var mo = ('0' + (d.getMonth() + 1)).slice(-2);
+        return dd + '.' + mo + '. ' + hh + ':' + mm;
+    }
+
+    function renderAskHistory($container) {
+        if (!$container || !$container.length) {
+            return;
+        }
+        $container.empty();
+        if (!askHistory.length) {
+            $container.addClass('hide');
+            return;
+        }
+        var $el = root();
+        var headLabel = $el.data('ask-history-label') || 'Previous answers';
+        var removeLabel = $el.data('ask-history-remove-label') || 'Remove from history';
+        var ticketLabel = $el.data('ask-from-ticket-label') || 'Ask from ticket';
+        $container.append(
+            $('<div class="wiki-ask-history-head"/>').text(headLabel + ' (' + askHistory.length + ')')
+        );
+        var $list = $('<ul class="wiki-ask-history-list"/>').appendTo($container);
+        askHistory.forEach(function (item) {
+            var label = item.from_ticket ? ticketLabel : (item.question || ticketLabel);
+            var timeStr = formatAskTime(item.updated_ts);
+            var $li = $('<li class="wiki-ask-history-item"/>')
+                .toggleClass('is-active', item.key === askState.lastKey);
+            var $pick = $('<button type="button" class="wiki-ask-history-pick"/>')
+                .attr('data-ask-key', item.key)
+                .attr('title', label);
+            $('<span class="wiki-ask-history-label"/>').text(label).appendTo($pick);
+            if (timeStr) {
+                $('<span class="wiki-ask-history-time"/>').text(timeStr).appendTo($pick);
+            }
+            $li.append($pick);
+            $('<button type="button" class="wiki-ask-history-remove">&times;</button>')
+                .attr('data-ask-key', item.key)
+                .attr('title', removeLabel)
+                .attr('aria-label', removeLabel)
+                .appendTo($li);
+            $list.append($li);
+        });
+        $container.removeClass('hide');
+    }
+
+    function deleteAskHistoryEntry(key, $btn) {
+        var $el = root();
+        var url = $el.data('ask-history-delete-url');
+        if (!url || !key) {
+            return;
+        }
+        if ($btn && $btn.length) {
+            $btn.prop('disabled', true);
+        }
+        post(url, { request_hash: key }).done(function (data) {
+            if (!data || data.status !== 'success') {
+                if ($btn && $btn.length) {
+                    $btn.prop('disabled', false);
+                }
+                return;
+            }
+            askHistory = askHistory.filter(function (item) {
+                return item && item.key !== key;
+            });
+            if (askState.lastKey === key) {
+                askState.lastKey = '';
+                askState.answer = '';
+                askState.answerHtml = '';
+                askState.sources = [];
+                askState.searchQuery = '';
+                askState.fromTicket = false;
+                askState.error = '';
+            }
+            renderAskModal($openModal);
+        }).fail(function () {
+            if ($btn && $btn.length) {
+                $btn.prop('disabled', false);
+            }
+        });
+    }
+
+    function syncSidebarAskStatus() {
+        renderAskSidebar();
+    }
+
+    function renderAskSidebar() {
+        var $el = root();
+        var $sidebarStatus = $('#wiki-ask-status');
+        var $result = $('#wiki-ask-result');
+        var $query = $('#wiki-ask-query');
+        var $ans = $('#wiki-ask-answer');
+        var $actions = $('#wiki-ask-result-actions');
+        var $sources = $('#wiki-ask-sources');
+        var $history = $('#wiki-ask-history');
+        var hasAnswer = !!(askState.answerHtml || askState.answer);
+
+        $('#wiki-ask-submit').prop('disabled', !!askState.loading);
+        $('#wiki-ask-from-ticket').prop('disabled', !!askState.loading);
+        $('#wiki-ask-note').prop('disabled', !!askState.loading);
+        $('#wiki-ask-regenerate').prop('disabled', !!askState.loading);
+
+        renderAskHistory($history);
+
+        if (askState.error && !askState.loading) {
+            $sidebarStatus.removeClass('hide text-muted').addClass('text-danger')
+                .text(askState.error);
+        } else {
+            $sidebarStatus.addClass('hide').removeClass('text-danger text-muted').empty();
+        }
+
+        if (!askState.loading && !hasAnswer) {
+            $result.addClass('hide');
+            $query.addClass('hide').text('');
+            $ans.empty();
+            $actions.addClass('hide');
+            $('#wiki-ask-open-last').addClass('hide');
+            $sources.addClass('hide').empty();
+            return;
+        }
+
+        $result.removeClass('hide');
+        var metaText = askState.loading ? '' : askMetaText();
+        if (metaText) {
+            $query.removeClass('hide').text(metaText);
+        } else {
+            $query.addClass('hide').text('');
+        }
+
+        if (askState.loading) {
+            $ans.html('<div class="wiki-modal-ask-loading-box">'
+                + askLoadingHtml($el.data('ask-loading-label') || 'Loading…')
+                + '</div>');
+            $actions.addClass('hide');
+            $('#wiki-ask-open-last').addClass('hide');
+            $sources.addClass('hide').empty();
+            return;
+        }
+
+        if (askState.answerHtml) {
+            $ans.html(askState.answerHtml);
+        } else if (askState.answer) {
+            $ans.html($('<div/>').text(askState.answer).html().replace(/\n/g, '<br>'));
+        }
+
+        if (hasAnswer) {
+            $actions.removeClass('hide');
+            $('#wiki-ask-open-last').removeClass('hide');
+        } else {
+            $actions.addClass('hide');
+            $('#wiki-ask-open-last').addClass('hide');
+        }
+
+        renderAskSources($sources);
+    }
+
+    function renderAskModal($modal) {
+        $modal = $modal || $openModal;
+        renderAskSidebar();
+        if (!$modal || !$modal.length) {
+            return;
+        }
+        var $el = root();
+        var $input = $modal.find('.wiki-modal-ask-input');
+        var $btn = $modal.find('.wiki-modal-ask-submit');
+        var $note = $modal.find('.wiki-modal-ask-note');
+        var $regen = $modal.find('.wiki-modal-ask-regenerate');
+        var $status = $modal.find('.wiki-modal-ask-status');
+        var $query = $modal.find('.wiki-modal-ask-query');
+        var $ans = $modal.find('.wiki-modal-ask-answer');
+        var $sources = $modal.find('.wiki-modal-ask-sources');
+        var $history = $modal.find('.wiki-modal-ask-history');
+
+        if (askState.question && $.trim($input.val() || '') !== askState.question) {
+            $input.val(askState.question);
+        } else if (!askState.question && !$.trim($input.val() || '')) {
+            $input.val($('#wiki-ask-input').val() || '');
+        }
+
+        $btn.prop('disabled', !!askState.loading);
+        $modal.find('.wiki-modal-ask-from-ticket').prop('disabled', !!askState.loading);
+        $regen.prop('disabled', !!askState.loading);
+        renderAskHistory($history);
+
+        if (askState.error && !askState.loading) {
+            $status.removeClass('hide text-muted').addClass('text-danger')
+                .text(askState.error);
+        } else {
+            $status.addClass('hide').removeClass('text-danger text-muted').empty();
+        }
+
+        var metaText = askState.loading ? '' : askMetaText();
+        if (metaText) {
+            $query.removeClass('hide').text(metaText);
+        } else {
+            $query.addClass('hide').text('');
+        }
+
+        if (askState.loading) {
+            $ans.html('<div class="wiki-modal-ask-loading-box">'
+                + askLoadingHtml($el.data('ask-loading-label') || 'Loading…')
+                + '</div>');
+            $note.addClass('hide');
+            $regen.addClass('hide');
+            $sources.addClass('hide').empty();
+            return;
+        }
+
+        if (askState.answerHtml) {
+            $ans.html(askState.answerHtml);
+            $note.removeClass('hide').prop('disabled', false);
+            $regen.removeClass('hide');
+        } else if (askState.answer) {
+            $ans.html($('<div/>').text(askState.answer).html().replace(/\n/g, '<br>'));
+            $note.removeClass('hide').prop('disabled', false);
+            $regen.removeClass('hide');
+        } else {
+            var hint = $el.data('ask-empty-hint-label') || '';
+            $ans.html('<span class="wiki-reader-placeholder">' + escapeAttr(hint) + '</span>');
+            $note.addClass('hide');
+            $regen.addClass('hide');
+        }
+
+        renderAskSources($sources);
+    }
+
+    function submitAskRequest(payload, fromTicket, localKey) {
+        var $el = root();
+        askState.fromTicket = !!fromTicket;
+        askState.lastKey = localKey || '';
         askState.loading = true;
         askState.error = '';
-        $('#wiki-ask-input').val(question);
-        $('#wiki-ask-status').addClass('hide').text('');
+        renderAskModal($openModal);
 
-        ensureModal(function (modal) {
-            setModalTab(modal, 'ask');
-            modal.find('.wiki-modal-ask-input').val(question);
-            renderAskModal(modal);
-        });
-
-        post($el.data('ask-url'), { question: question }).done(function (data) {
+        post($el.data('ask-url'), payload).done(function (data) {
             askState.loading = false;
             if (data && $.isArray(data.hits)) {
                 $el.data('fingerprint', data.fingerprint || '');
@@ -733,30 +1066,92 @@
             }
             if (!data || data.status !== 'success') {
                 askState.error = (data && data.msg) || $el.data('ask-error-label') || 'Error';
-                if ($openModal && $openModal.length) {
-                    renderAskModal($openModal);
-                } else {
-                    $('#wiki-ask-status').removeClass('hide').text(askState.error);
-                }
+                renderAskModal($openModal);
                 return;
+            }
+            if (data.entry && typeof data.entry === 'object') {
+                var saved = upsertAskEntry(data.entry);
+                if (saved) {
+                    applyAskEntry(saved, { fillInput: false });
+                    return;
+                }
             }
             askState.answer = String(data.answer || '');
             askState.answerHtml = String(data.answer_html || '');
             askState.sources = $.isArray(data.sources) ? data.sources : [];
             askState.searchQuery = String(data.search_query || '');
             askState.error = '';
-            if ($openModal && $openModal.length) {
-                renderAskModal($openModal);
-            }
+            renderAskModal($openModal);
         }).fail(function () {
             askState.loading = false;
             askState.error = $el.data('ask-error-label') || 'Error';
-            if ($openModal && $openModal.length) {
-                renderAskModal($openModal);
-            } else {
-                $('#wiki-ask-status').removeClass('hide').text(askState.error);
-            }
+            renderAskModal($openModal);
         });
+    }
+
+    function runAsk(explicitQuestion, options) {
+        if (!askEnabled()) {
+            return;
+        }
+        var raw = typeof explicitQuestion === 'string'
+            ? explicitQuestion
+            : ($('#wiki-ask-input').val() || '');
+        var question = $.trim(raw);
+        if (!question) {
+            return;
+        }
+        var force = !!(options && options.force);
+        var localKey = 'q:' + normalizeAskQuestion(question);
+        askState.question = question;
+        $('#wiki-ask-input').val(question);
+        if (!force) {
+            var cached = findAskHistoryByQuestion(question);
+            if (askState.loading && (askState.lastKey === localKey || (cached && askState.lastKey === cached.key))) {
+                return;
+            }
+            if (cached) {
+                applyAskEntry(cached);
+                return;
+            }
+        }
+        submitAskRequest(force ? { question: question, force: 1 } : { question: question }, false, localKey);
+    }
+
+    function activeSidebarTab() {
+        var $active = root().find('.wiki-sidebar-tabs > li.active').first();
+        return $active.attr('data-wiki-tab') === 'ask' ? 'ask' : 'search';
+    }
+
+    function setSidebarTab(tab) {
+        var $el = root();
+        var active = (tab === 'ask' && askEnabled()) ? 'ask' : 'search';
+        $el.find('.wiki-sidebar-tabs > li').each(function () {
+            $(this).toggleClass('active', $(this).attr('data-wiki-tab') === active);
+        });
+        $el.find('.wiki-sidebar-pane-search').toggleClass('hide', active !== 'search');
+        $el.find('.wiki-sidebar-pane-ask').toggleClass('hide', active !== 'ask');
+        if (active === 'ask') {
+            renderAskSidebar();
+        }
+    }
+
+    function runAskFromTicket(options) {
+        if (!askEnabled() || !askFromTicketEnabled()) {
+            return;
+        }
+        var force = !!(options && options.force);
+        var localKey = 'ticket:' + String(currentThreadId());
+        if (!force) {
+            var cached = findAskHistoryForTicket();
+            if (askState.loading && (askState.lastKey === localKey || (cached && askState.lastKey === cached.key))) {
+                return;
+            }
+            if (cached) {
+                applyAskEntry(cached, { fillInput: false });
+                return;
+            }
+        }
+        submitAskRequest(force ? { from_ticket: 1, force: 1 } : { from_ticket: 1 }, true, localKey);
     }
 
     function ensureModal(onReady) {
@@ -772,16 +1167,18 @@
         }
         var placeholder = root().data('select-label') || 'Select a result to read.';
         var searchTabLabel = root().data('ask-search-tab-label') || 'Search';
-        var askTabLabel = root().data('ask-label') || 'Ask wiki';
+        var askTabLabel = root().data('ask-tab-label') || root().data('ask-label') || 'Ask';
         var askSubmitLabel = root().data('ask-submit-label') || 'Ask';
+        var askFromTicketLabel = root().data('ask-from-ticket-label') || 'Ask from ticket';
         var askNoteLabel = root().data('ask-note-label') || 'Add answer as note';
+        var askRegenerateLabel = root().data('ask-regenerate-label') || 'Regenerate';
         var askPlaceholder = root().data('ask-placeholder-label') || '';
         // Outer wrapper must stay: FreeScout showModal uses $(body).html() and drops the root node.
         var body = [
             '<div><div class="wiki-modal">',
             '  <ul class="nav nav-tabs wiki-modal-tabs' + (askEnabled() && !editorInsert.active ? '' : ' hide') + '">',
-            '    <li class="active" data-wiki-tab="search"><a href="#" class="wiki-modal-tab-btn" data-wiki-tab="search">' + escapeAttr(searchTabLabel) + '</a></li>',
-            '    <li data-wiki-tab="ask"><a href="#" class="wiki-modal-tab-btn" data-wiki-tab="ask">' + escapeAttr(askTabLabel) + '</a></li>',
+            '    <li class="active" data-wiki-tab="search"><a href="#" class="wiki-modal-tab-btn" data-wiki-tab="search"><i class="glyphicon glyphicon-search" aria-hidden="true"></i> <span>' + escapeAttr(searchTabLabel) + '</span></a></li>',
+            '    <li data-wiki-tab="ask"><a href="#" class="wiki-modal-tab-btn" data-wiki-tab="ask"><i class="glyphicon glyphicon-question-sign" aria-hidden="true"></i> <span>' + escapeAttr(askTabLabel) + '</span></a></li>',
             '  </ul>',
             '  <div class="wiki-modal-pane wiki-modal-pane-search">',
             '    <div class="form-group">',
@@ -833,8 +1230,10 @@
             '    <div class="wiki-modal-ask-form">',
             '      <textarea class="form-control wiki-modal-ask-input" rows="3" placeholder="' + escapeAttr(askPlaceholder) + '"></textarea>',
             '      <div class="wiki-modal-ask-actions">',
-            '        <button type="button" class="btn btn-primary btn-sm wiki-modal-ask-submit"><i class="glyphicon glyphicon-comment" aria-hidden="true"></i> ' + escapeAttr(askSubmitLabel) + '</button>',
+            '        <button type="button" class="btn btn-primary btn-sm wiki-modal-ask-submit"><i class="glyphicon glyphicon-question-sign" aria-hidden="true"></i> ' + escapeAttr(askSubmitLabel) + '</button>',
+            '        <button type="button" class="btn btn-default btn-sm wiki-modal-ask-from-ticket' + (askFromTicketEnabled() ? '' : ' hide') + '">' + escapeAttr(askFromTicketLabel) + '</button>',
             '        <button type="button" class="btn btn-default btn-sm wiki-modal-ask-note hide">' + escapeAttr(askNoteLabel) + '</button>',
+            '        <button type="button" class="btn btn-default btn-sm wiki-icon-btn wiki-tip wiki-modal-ask-regenerate hide" data-tip="' + escapeAttr(askRegenerateLabel) + '" aria-label="' + escapeAttr(askRegenerateLabel) + '"><i class="glyphicon glyphicon-refresh" aria-hidden="true"></i></button>',
             '        <span class="wiki-modal-ask-query text-help small hide"></span>',
             '      </div>',
             '      <div class="wiki-modal-ask-status small hide" aria-live="polite"></div>',
@@ -842,6 +1241,7 @@
             '    <div class="wiki-modal-ask-result">',
             '      <div class="wiki-modal-ask-answer wiki-reader-body"></div>',
             '      <div class="wiki-modal-ask-sources hide"></div>',
+            '      <div class="wiki-ask-history wiki-modal-ask-history hide"></div>',
             '    </div>',
             '  </div>',
             '</div></div>'
@@ -1255,6 +1655,7 @@
             provider: doc.provider || 'outline',
             document_id: doc.document_id || doc.id || '',
             team_id: doc.team_id || 0,
+            mailbox_id: doc.mailbox_id || 0,
             title: doc.title || '',
             collection: doc.collection || '',
             place_type: 'document',
@@ -1350,6 +1751,7 @@
                         provider: doc.provider || 'outline',
                         document_id: doc.document_id || '',
                         team_id: doc.team_id || 0,
+                        mailbox_id: doc.mailbox_id || 0,
                         title: doc.title || '',
                         collection: doc.collection || '',
                         place_type: 'document',
@@ -1440,6 +1842,7 @@
             var $el = root();
             var provider = $hit.attr('data-provider') || $hit.data('provider') || 'outline';
             var teamId = $hit.attr('data-team-id') || $hit.data('team-id') || 0;
+            var mailboxId = $hit.attr('data-mailbox-id') || $hit.data('mailbox-id') || 0;
             var documentId = $hit.attr('data-document-id') || $hit.data('document-id') || '';
             var title = $hit.attr('data-title') || $hit.data('title') || documentId;
             var collection = $hit.attr('data-collection') || $hit.data('collection') || '';
@@ -1449,6 +1852,7 @@
                 .attr('data-provider', provider)
                 .attr('data-document-id', documentId)
                 .attr('data-team-id', teamId)
+                .attr('data-mailbox-id', mailboxId)
                 .attr('data-title', title)
                 .attr('data-collection', collection)
                 .attr('data-url', url);
@@ -1471,7 +1875,8 @@
             post($el.data('read-url'), {
                 provider: provider,
                 document_id: documentId,
-                team_id: teamId
+                team_id: teamId,
+                mailbox_id: mailboxId
             }).done(function (data) {
                 if (!data || data.status !== 'success') {
                     reader.error.removeClass('hide').text((data && data.msg) || 'Error');
@@ -1558,7 +1963,15 @@
 
     $(document).on('click', '#wiki-expand', function (e) {
         e.preventDefault();
-        ensureModal();
+        var initialTab = activeSidebarTab();
+        ensureModal(function (modal) {
+            setModalTab(modal, initialTab);
+        });
+    });
+
+    $(document).on('click', '.wiki-sidebar-tab-btn', function (e) {
+        e.preventDefault();
+        setSidebarTab($(this).attr('data-wiki-tab') || 'search');
     });
 
     $(document).on('click', '.wiki-hit', function (e) {
@@ -1609,7 +2022,9 @@
             document_id: doc.document_id,
             title: doc.title,
             collection: doc.collection,
-            url: doc.url
+            url: doc.url,
+            team_id: doc.team_id || 0,
+            mailbox_id: doc.mailbox_id || 0
         }).done(function (data) {
             if (!data || data.status !== 'success' || !data.link) {
                 return;
@@ -1641,6 +2056,7 @@
             document_id: doc.document_id,
             provider: doc.provider || 'outline',
             team_id: doc.team_id || 0,
+            mailbox_id: doc.mailbox_id || 0,
             url: doc.url || '',
             collection: doc.collection || ''
         }).done(function (data) {
@@ -1653,6 +2069,40 @@
     $(document).on('click', '#wiki-ask-submit', function (e) {
         e.preventDefault();
         runAsk($('#wiki-ask-input').val() || '');
+    });
+
+    $(document).on('click', '#wiki-ask-from-ticket, .wiki-modal-ask-from-ticket', function (e) {
+        e.preventDefault();
+        runAskFromTicket();
+    });
+
+    $(document).on('click', '#wiki-ask-regenerate, .wiki-modal-ask-regenerate', function (e) {
+        e.preventDefault();
+        if (askState.fromTicket && askState.lastKey) {
+            runAskFromTicket({ force: true });
+            return;
+        }
+        runAsk($('#wiki-ask-input').val() || askState.question, { force: true });
+    });
+
+    $(document).on('click', '.wiki-ask-history-pick', function (e) {
+        e.preventDefault();
+        if (askState.loading) {
+            return;
+        }
+        var entry = findAskHistoryByKey($(this).attr('data-ask-key') || '');
+        if (entry) {
+            applyAskEntry(entry);
+        }
+    });
+
+    $(document).on('click', '.wiki-ask-history-remove', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (askState.loading) {
+            return;
+        }
+        deleteAskHistoryEntry($(this).attr('data-ask-key') || '', $(this));
     });
 
     $(document).on('click', '#wiki-ask-open-last', function (e) {
@@ -1674,6 +2124,14 @@
         runAsk($modal.find('.wiki-modal-ask-input').val() || '');
     });
 
+    $(document).on('input', '#wiki-ask-input', function () {
+        var val = $(this).val() || '';
+        askState.question = $.trim(val);
+        if ($openModal && $openModal.length) {
+            $openModal.find('.wiki-modal-ask-input').val(val);
+        }
+    });
+
     $(document).on('input', '.wiki-modal-ask-input', function () {
         var val = $(this).val() || '';
         askState.question = $.trim(val);
@@ -1681,10 +2139,14 @@
     });
 
     $(document).on('keydown', '#wiki-ask-input, .wiki-modal-ask-input', function (e) {
-        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-            e.preventDefault();
-            runAsk($(this).val() || '');
+        if (e.key !== 'Enter' && e.keyCode !== 13) {
+            return;
         }
+        if (e.shiftKey || e.altKey || e.isComposing || e.keyCode === 229) {
+            return;
+        }
+        e.preventDefault();
+        runAsk($(this).val() || '');
     });
 
     $(document).on('click', '.wiki-ask-source-open', function (e) {
@@ -1780,6 +2242,7 @@
         opts = opts || {};
         var payload = {
             team_id: teamId,
+            mailbox_id: opts.mailboxId || opts.mailbox_id || 0,
             place_type: placeType || '',
             place_id: placeId || ''
         };
@@ -1831,8 +2294,9 @@
                 teams.forEach(function (t) {
                     html.push(
                         '<li><button type="button" class="btn btn-default btn-block wiki-draft-pick-team" data-team-id="' +
-                        escapeAttr(t.team_id) + '" data-mode="' + escapeAttr(t.mode || '') + '">' +
-                        escapeAttr(t.team_name || ('#' + t.team_id)) +
+                        escapeAttr(t.team_id) + '" data-mailbox-id="' + escapeAttr(t.mailbox_id || 0) +
+                        '" data-mode="' + escapeAttr(t.mode || '') + '">' +
+                        escapeAttr(t.team_name || ('#' + (t.mailbox_id ? 'm' + t.mailbox_id : t.team_id))) +
                         ' <span class="text-help">(' + escapeAttr(t.mode || '') + ')</span></button></li>'
                     );
                 });
@@ -2359,7 +2823,10 @@
             modal.data('draft-prefill-loaded', false);
             modal.find('.wiki-draft-save').prop('disabled', isFixed);
 
-            post(root().data('draft-tree-url'), { team_id: team.team_id }).done(function (data) {
+            post(root().data('draft-tree-url'), {
+                team_id: team.team_id || 0,
+                mailbox_id: team.mailbox_id || 0
+            }).done(function (data) {
                 if (!data || data.status !== 'success') {
                     var errMsg = (data && data.msg) || 'Error';
                     $placeStatus.text(errMsg);
@@ -2508,7 +2975,12 @@
                             isFixed ? '' : selected.placeType,
                             isFixed ? '' : selected.placeId,
                             $status,
-                            { title: title, text: text, publish: publish }
+                            {
+                                title: title,
+                                text: text,
+                                publish: publish,
+                                mailboxId: team.mailbox_id || 0
+                            }
                         ).always(function () {
                             $btns.prop('disabled', false);
                         }).done(function (data) {
@@ -2554,9 +3026,10 @@
                 modal.on('click', '.wiki-draft-pick-team', function (e) {
                     e.preventDefault();
                     var teamId = parseInt($(this).data('team-id'), 10) || 0;
+                    var mailboxId = parseInt($(this).data('mailbox-id'), 10) || 0;
                     var team = null;
                     teams.forEach(function (t) {
-                        if (t.team_id === teamId) {
+                        if ((t.team_id || 0) === teamId && (t.mailbox_id || 0) === mailboxId) {
                             team = t;
                         }
                     });
@@ -2601,6 +3074,7 @@
             data: {
                 _token: token(),
                 team_id: $btn.data('team-id') || 0,
+                mailbox_id: $btn.data('mailbox-id') || 0,
                 api_key: apiKey,
                 provider_config_id: providerConfigId
             }
@@ -2628,6 +3102,10 @@
         }
         $el.attr('data-more-label', $el.data('more-label') || $('#wiki-load-more').text() || 'Load more');
         $el.attr('data-select-label', $el.data('select-label') || '');
+        setAskHistory(initialAskHistory());
+        if (askHistory.length) {
+            applyAskEntry(askHistory[0], { fillInput: false });
+        }
         var initial = $el.data('hits');
         if ($.isArray(initial)) {
             setHits(initial);

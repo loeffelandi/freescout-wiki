@@ -44,6 +44,7 @@ class WikiRetention
                 // Table may not exist yet during partial migrations.
             }
         }
+        WikiAskCacheStore::forgetConversationIds($clean);
 
         return count($clean);
     }

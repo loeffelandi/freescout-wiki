@@ -146,9 +146,16 @@ class WikiTeamController extends Controller
 
         $apiKey = trim((string) $request->input('api_key', ''));
         $teamId = (int) $request->input('team_id', 0);
+        $mailboxId = (int) $request->input('mailbox_id', 0);
         if ($apiKey === '' || preg_match('#^\*+$#', $apiKey)) {
-            $team = $teamId ? $this->findTeam($teamId) : null;
-            $connection = $team ? TeamConnection::get($team) : null;
+            $connection = null;
+            if ($mailboxId > 0) {
+                $mailbox = \Modules\Wiki\Support\MailboxConnection::find($mailboxId);
+                $connection = $mailbox ? \Modules\Wiki\Support\MailboxConnection::get($mailbox) : null;
+            } elseif ($teamId > 0 && \Modules\Wiki\Support\TeamAccess::teamsAvailable()) {
+                $team = $this->findTeam($teamId);
+                $connection = $team ? TeamConnection::get($team) : null;
+            }
             $apiKey = $connection ? $connection['api_key'] : '';
         }
 

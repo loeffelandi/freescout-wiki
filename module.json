@@ -1,11 +1,9 @@
 {
     "name": "Wiki",
     "alias": "wiki",
-    "description": "Connect open-source knowledge bases to FreeScout teams. Outline is the first provider.",
+    "description": "Connect open-source knowledge bases to FreeScout mailboxes and, when installed, teams. Outline is the first provider.",
     "version": "0.1.0",
-    "requiredModules": {
-        "teams": "1.0.0"
-    },
+    "requiredModules": {},
     "detailsUrl": "https://github.com/NeptunedGmbH/freescout-wiki",
     "author": "NeptunedGmbH",
     "authorUrl": "https://github.com/NeptunedGmbH",

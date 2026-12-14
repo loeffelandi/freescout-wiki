@@ -34,27 +34,27 @@ class InboundSearch
         $registry = app(ProviderRegistry::class);
         $mailbox = $conversation->mailbox;
 
-        foreach (self::teamsForMailbox($mailbox) as $team) {
-            $connection = TeamConnection::get($team);
-            if (!$connection) {
-                continue;
-            }
+        foreach (self::connectionsForInbound($mailbox) as $row) {
+            $connection = $row['connection'];
+            $teamId = (int) $row['team_id'];
+            $mailboxId = (int) $row['mailbox_id'];
             $baseUrl = isset($connection['base_url']) ? (string) $connection['base_url'] : '';
             if (!InstanceSettings::isValidBaseUrl($baseUrl)) {
                 continue;
             }
-            if (WikiSearchCache::alreadySearched((int) $conversation->id, (int) $team->id, (int) $thread->id)) {
+            if (WikiSearchCache::alreadySearched((int) $conversation->id, $teamId, (int) $thread->id, $mailboxId)) {
                 continue;
             }
             $provider = $registry->get($connection['provider']);
             if (!$provider) {
                 WikiSearchCache::store(
                     (int) $conversation->id,
-                    (int) $team->id,
+                    $teamId,
                     (int) $thread->id,
                     $query,
                     [],
-                    'unknown_provider'
+                    'unknown_provider',
+                    $mailboxId
                 );
                 continue;
             }
@@ -62,18 +62,56 @@ class InboundSearch
             $hits = [];
             foreach ($result['hits'] as $hit) {
                 $hit['provider'] = $connection['provider'];
-                $hit['team_id'] = (int) $team->id;
+                $hit['provider_config_id'] = isset($connection['provider_config_id']) ? (string) $connection['provider_config_id'] : '';
+                $hit['team_id'] = $teamId;
+                $hit['mailbox_id'] = $mailboxId;
+                $hit['base_url'] = $baseUrl;
                 $hits[] = $hit;
             }
             WikiSearchCache::store(
                 (int) $conversation->id,
-                (int) $team->id,
+                $teamId,
                 (int) $thread->id,
                 $query,
                 $hits,
-                !empty($result['error']) ? (string) $result['error'] : null
+                !empty($result['error']) ? (string) $result['error'] : null,
+                $mailboxId
             );
         }
+    }
+
+    /**
+     * Team connections whose members may see this mailbox, plus the mailbox connection itself.
+     *
+     * @param \App\Mailbox|null $mailbox
+     * @return array<int, array{team_id:int,mailbox_id:int,connection:array}>
+     */
+    public static function connectionsForInbound($mailbox)
+    {
+        $out = [];
+        if ($mailbox && !empty($mailbox->id)) {
+            $mboxConn = MailboxConnection::get($mailbox);
+            if ($mboxConn) {
+                $out[] = [
+                    'team_id' => 0,
+                    'mailbox_id' => (int) $mailbox->id,
+                    'connection' => $mboxConn,
+                ];
+            }
+        }
+        foreach (self::teamsForMailbox($mailbox) as $team) {
+            $connection = TeamConnection::get($team);
+            if (!$connection) {
+                continue;
+            }
+            $out[] = [
+                'team_id' => (int) $team->id,
+                'mailbox_id' => 0,
+                'connection' => $connection,
+            ];
+        }
+
+        return $out;
     }
 
     /**
@@ -84,7 +122,7 @@ class InboundSearch
      */
     public static function teamsForMailbox($mailbox)
     {
-        if (!$mailbox || !class_exists('\Team') || !method_exists('\Team', 'getTeams')) {
+        if (!$mailbox || !TeamAccess::teamsAvailable() || !method_exists('\Team', 'getTeams')) {
             return [];
         }
         $matched = [];

@@ -15,9 +15,11 @@ class CustomerShareAction
      * @param string $providerId
      * @param string $documentId
      * @param array{days?:int,create?:bool,place_type?:string} $options
+     * @param mixed|null $conversation
+     * @param int $mailboxId
      * @return array
      */
-    public static function run($user, $teamId, $providerId, $documentId, array $options = [])
+    public static function run($user, $teamId, $providerId, $documentId, array $options = [], $conversation = null, $mailboxId = 0)
     {
         $assert = CustomerShare::assertDocument(
             $documentId,
@@ -27,22 +29,38 @@ class CustomerShareAction
             return ['ok' => false, 'error' => $assert];
         }
 
+        $mailboxId = (int) $mailboxId;
+        if ($mailboxId > 0 && $conversation) {
+            $ticketMailboxId = (int) ($conversation->mailbox_id ?? ($conversation->mailbox->id ?? 0));
+            if ($ticketMailboxId !== $mailboxId) {
+                return ['ok' => false, 'error' => 'no_access'];
+            }
+        }
+
         /** @var ProviderRegistry $registry */
         $registry = app(ProviderRegistry::class);
         $access = new TeamAccess($registry);
+        $list = $conversation
+            ? $access->connectionsForTicket($user, $conversation)
+            : $access->connectionsForUser($user);
         $providerName = trim((string) $providerId);
         if ($providerName !== '') {
-            $connections = $access->readConnections($user, $teamId, $providerName);
+            $connections = $access->readConnections($user, $teamId, $providerName, $mailboxId, $list);
         } else {
             $preferred = [];
             $rest = [];
-            foreach ($access->connectionsForUser($user) as $row) {
-                if ((int) $teamId > 0 && (int) $row['team_id'] === (int) $teamId) {
+            foreach ($list as $row) {
+                $isMbox = $mailboxId > 0 && (int) ($row['mailbox_id'] ?? 0) === $mailboxId;
+                $isTeam = (int) $teamId > 0 && (int) ($row['team_id'] ?? 0) === (int) $teamId;
+                if ($isMbox || $isTeam) {
                     $preferred[] = $row;
                 } else {
                     $rest[] = $row;
                 }
             }
+            usort($preferred, function ($a, $b) {
+                return ((int) ($b['mailbox_id'] ?? 0) > 0 ? 1 : 0) - ((int) ($a['mailbox_id'] ?? 0) > 0 ? 1 : 0);
+            });
             $connections = array_merge($preferred, $rest);
         }
 
@@ -88,7 +106,8 @@ class CustomerShareAction
 
             $result = CustomerShare::resolve($provider, $baseUrl, (string) $row['api_key'], $documentId, $options);
             $result['provider'] = $providerName;
-            $result['team_id'] = (int) $row['team_id'];
+            $result['team_id'] = (int) ($row['team_id'] ?? 0);
+            $result['mailbox_id'] = (int) ($row['mailbox_id'] ?? 0);
             $result['document_id'] = (string) $documentId;
             if (!array_key_exists('can_create', $result)) {
                 $result['can_create'] = $provider->supportsCustomerLink();

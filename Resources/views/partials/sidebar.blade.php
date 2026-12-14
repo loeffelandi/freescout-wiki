@@ -5,6 +5,7 @@
 <div class="conv-sidebar-block">
 <div class="wiki-sidebar panel panel-default" id="wiki-sidebar"
      data-conversation-id="{{ (int) $conversation->id }}"
+     data-mailbox-id="{{ (int) ($conversation->mailbox_id ?? 0) }}"
      data-fingerprint="{{ $panel['fingerprint'] ?? '' }}"
      data-thread-id="{{ (int) ($panel['thread_id'] ?? 0) }}"
      data-manual="0"
@@ -19,14 +20,22 @@
      data-draft-tree-url="{{ route('wiki.ticket.draft_tree') }}"
      data-share-url="{{ route('wiki.ticket.share') }}"
      data-ask-url="{{ route('wiki.ticket.ask') }}"
+     data-ask-history-delete-url="{{ route('wiki.ticket.ask_history_delete') }}"
      data-ask-note-url="{{ route('wiki.ticket.ask_note') }}"
      data-ask-enabled="{{ !empty($panel['ask_enabled']) ? '1' : '0' }}"
-     data-ask-prefill="{{ $panel['ask_prefill'] ?? '' }}"
+     data-ask-from-ticket-enabled="{{ !empty($panel['ask_ticket_question']) ? '1' : '0' }}"
+     data-ask-history='@json($panel['ask_history'] ?? [])'
      data-ask-label="{{ __('Ask wiki') }}"
      data-ask-submit-label="{{ __('Ask') }}"
+     data-ask-tab-label="{{ __('Ask') }}"
+     data-ask-from-ticket-label="{{ __('Ask from ticket') }}"
+     data-ask-ticket-source-label="{{ __('Based on ticket') }}"
      data-ask-note-label="{{ __('Add answer as note') }}"
+     data-ask-regenerate-label="{{ __('Regenerate') }}"
+     data-ask-history-label="{{ __('Previous answers') }}"
+     data-ask-history-remove-label="{{ __('Remove from history') }}"
      data-ask-error-label="{{ __('Could not reach the AI endpoint.') }}"
-     data-ask-search-tab-label="{{ __('Search') }}"
+     data-ask-search-tab-label="{{ __('Browse') }}"
      data-ask-loading-label="{{ __('Searching wiki and generating answer…') }}"
      data-ask-sources-label="{{ __('Sources') }}"
      data-ask-search-query-label="{{ __('Search terms') }}"
@@ -48,7 +57,7 @@
      data-empty-label="{{ __('No wiki hits yet.') }}"
      data-draft-label="{{ __('Create draft') }}"
      data-draft-confirm-label="{{ __('Create draft here') }}"
-     data-draft-team-label="{{ __('Choose team') }}"
+     data-draft-team-label="{{ __('Choose team or mailbox') }}"
      data-draft-place-label="{{ __('Choose place') }}"
      data-draft-no-write-label="{{ __('No write access for drafts.') }}"
      data-draft-no-place-label="{{ __('Draft place is missing.') }}"
@@ -92,6 +101,68 @@
         </button>
     </div>
     <div class="panel-body">
+        @if (!empty($panel['ask_enabled']))
+            <ul class="nav nav-tabs wiki-sidebar-tabs">
+                <li class="active" data-wiki-tab="search">
+                    <a href="#" class="wiki-sidebar-tab-btn" data-wiki-tab="search">
+                        <i class="glyphicon glyphicon-search" aria-hidden="true"></i>
+                        <span>{{ __('Browse') }}</span>
+                    </a>
+                </li>
+                <li data-wiki-tab="ask">
+                    <a href="#" class="wiki-sidebar-tab-btn" data-wiki-tab="ask">
+                        <i class="glyphicon glyphicon-question-sign" aria-hidden="true"></i>
+                        <span>{{ __('Ask') }}</span>
+                    </a>
+                </li>
+            </ul>
+        @endif
+
+        @if (!empty($panel['ask_enabled']))
+            <div class="wiki-sidebar-pane wiki-sidebar-pane-ask hide" id="wiki-ask">
+                <textarea class="form-control input-sm wiki-ask-input" id="wiki-ask-input" rows="3" placeholder="{{ __('Ask a question about the wiki…') }}"></textarea>
+                <div class="wiki-ask-actions margin-top">
+                    <button type="button" class="btn btn-primary btn-sm wiki-ask-submit" id="wiki-ask-submit">
+                        <i class="glyphicon glyphicon-question-sign" aria-hidden="true"></i>
+                        {{ __('Ask') }}
+                    </button>
+                    @if (!empty($panel['ask_ticket_question']))
+                        <button type="button" class="btn btn-default btn-sm wiki-ask-from-ticket" id="wiki-ask-from-ticket">
+                            {{ __('Ask from ticket') }}
+                        </button>
+                    @endif
+                </div>
+                <p class="wiki-ask-status small hide" id="wiki-ask-status" aria-live="polite"></p>
+                <div class="wiki-ask-result hide" id="wiki-ask-result">
+                    <div class="wiki-ask-query text-help small hide" id="wiki-ask-query"></div>
+                    <div class="wiki-ask-answer wiki-reader-body" id="wiki-ask-answer"></div>
+                    <div class="wiki-ask-result-actions hide" id="wiki-ask-result-actions">
+                        <button type="button" class="btn btn-default btn-xs wiki-ask-note" id="wiki-ask-note">
+                            <i class="glyphicon glyphicon-comment" aria-hidden="true"></i>
+                            {{ __('Add answer as note') }}
+                        </button>
+                        <button type="button"
+                                class="btn btn-default btn-xs wiki-icon-btn wiki-tip wiki-ask-open-last hide"
+                                id="wiki-ask-open-last"
+                                data-tip="{{ __('Show answer') }}"
+                                aria-label="{{ __('Show answer') }}">
+                            <i class="glyphicon glyphicon-fullscreen" aria-hidden="true"></i>
+                        </button>
+                        <button type="button"
+                                class="btn btn-default btn-xs wiki-icon-btn wiki-tip wiki-ask-regenerate"
+                                id="wiki-ask-regenerate"
+                                data-tip="{{ __('Regenerate') }}"
+                                aria-label="{{ __('Regenerate') }}">
+                            <i class="glyphicon glyphicon-refresh" aria-hidden="true"></i>
+                        </button>
+                    </div>
+                    <div class="wiki-ask-sources hide" id="wiki-ask-sources"></div>
+                </div>
+                <div class="wiki-ask-history hide" id="wiki-ask-history"></div>
+            </div>
+        @endif
+
+        <div class="wiki-sidebar-pane wiki-sidebar-pane-search">
         <div class="form-group">
             <div class="wiki-search-wrap">
                 <input type="search" class="form-control input-sm" id="wiki-search-input"
@@ -101,23 +172,6 @@
                 <i class="glyphicon glyphicon-search wiki-search-icon" aria-hidden="true"></i>
             </div>
         </div>
-
-        @if (!empty($panel['ask_enabled']))
-            <div class="wiki-ask margin-bottom" id="wiki-ask">
-                <label class="text-help text-uppercase small" for="wiki-ask-input">{{ __('Ask wiki') }}</label>
-                <textarea class="form-control input-sm wiki-ask-input" id="wiki-ask-input" rows="3" placeholder="{{ __('Ask a question about the wiki…') }}">{{ $panel['ask_prefill'] ?? '' }}</textarea>
-                <div class="wiki-ask-actions margin-top">
-                    <button type="button" class="btn btn-default btn-sm wiki-ask-submit" id="wiki-ask-submit">
-                        <i class="glyphicon glyphicon-comment" aria-hidden="true"></i>
-                        {{ __('Ask') }}
-                    </button>
-                    <button type="button" class="btn btn-link btn-sm wiki-ask-open-last hide" id="wiki-ask-open-last">
-                        {{ __('Show answer') }}
-                    </button>
-                </div>
-                <p class="wiki-ask-status text-danger small hide" id="wiki-ask-status"></p>
-            </div>
-        @endif
 
         <div id="wiki-links" class="wiki-links margin-bottom">
             @if (!empty($panel['links']))
@@ -175,8 +229,8 @@
         </div>
 
         <div id="wiki-status" class="text-help small margin-bottom">
-            @if (!empty($panel['empty_reason']) && $panel['empty_reason'] === 'no_team')
-                {{ __('No wiki team connection for you.') }}
+            @if (!empty($panel['empty_reason']) && in_array($panel['empty_reason'], ['no_team', 'no_connection'], true))
+                {{ __('No wiki connection for this ticket.') }}
             @elseif (!empty($panel['empty_reason']) && $panel['empty_reason'] === 'no_hits' && empty($wikiHits))
                 {{ __('No wiki hits yet.') }}
             @endif
@@ -188,6 +242,7 @@
                     data-provider="{{ $hit['provider'] ?? '' }}"
                     data-document-id="{{ $hit['id'] ?? '' }}"
                     data-team-id="{{ $hit['team_id'] ?? 0 }}"
+                    data-mailbox-id="{{ $hit['mailbox_id'] ?? 0 }}"
                     data-title="{{ $hit['title'] ?? '' }}"
                     data-collection="{{ $hit['collection'] ?? '' }}"
                     data-url="{{ $hit['url'] ?? '' }}"
@@ -259,6 +314,7 @@
             <i class="glyphicon glyphicon-chevron-down" aria-hidden="true"></i>
             {{ __('Load more') }}
         </button>
+        </div>
     </div>
 </div>
 </div>

@@ -201,11 +201,11 @@ Wenn ein Agent ein verknüpftes Dokument oder einen Deep-Link ohne spezifische T
 - **THEN** meldet der Reader einen Lesefehler und gibt keine fremden Inhalte zurück
 
 ### Requirement: Bereinigung bei gelöschtem Ticket
-Wird eine Konversation in FreeScout gelöscht, MUST das System alle zugehörigen Wiki-Verknüpfungen, zwischengespeicherten Suchergebnisse und Kunden-Share-Merker (`wiki_share_sends`) dieser Konversation ebenfalls entfernen.
+Wird eine Konversation in FreeScout gelöscht, MUST das System alle zugehörigen Wiki-Verknüpfungen, zwischengespeicherten Suchergebnisse, Wiki-Ask-Cache-Einträge (`wiki_ask_cache`) und Kunden-Share-Merker (`wiki_share_sends`) dieser Konversation ebenfalls entfernen.
 
 #### Scenario: Konversation gelöscht
-- **WHEN** ein Ticket mit gespeicherten Wiki-Verknüpfungen, Such-Cache-Einträgen und Kunden-Share-Merkern gelöscht wird
-- **THEN** verbleiben weder Verknüpfungs-, Such-Cache- noch Share-Merker-Zeilen (inklusive gespeicherter Mail-Suchbegriffe) für dieses Ticket in der Datenbank
+- **WHEN** ein Ticket mit gespeicherten Wiki-Verknüpfungen, Such-Cache-Einträgen, Wiki-Ask-Cache-Einträgen und Kunden-Share-Merkern gelöscht wird
+- **THEN** verbleiben weder Verknüpfungs-, Such-Cache-, Wiki-Ask-Cache- noch Share-Merker-Zeilen (inklusive gespeicherter Mail-Suchbegriffe und Antworten) für dieses Ticket in der Datenbank
 
 ### Requirement: Seitenaufruf ohne N+1-Baum-Abfragen
 Die Prüfung der Entwurf-Fähigkeit beim Laden der Ticket-Sidebar MUST im freien Modus keine Dokumentlisten aller Collections abrufen und MUST das Prüfergebnis pro Team kurzzeitig zwischenspeichern, sodass der Seitenaufruf nicht durch N+1-Provider-Abfragen verzögert wird.
