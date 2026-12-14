@@ -1,0 +1,70 @@
+<?php
+
+namespace Modules\Wiki\Knowledge;
+
+/**
+ * Server-side HTTPS JSON POST with Bearer auth.
+ */
+class CurlHttpTransport implements HttpTransport
+{
+    /**
+     * {@inheritdoc}
+     */
+    public function postJson($url, $apiKey, array $body)
+    {
+        $payload = json_encode($body);
+        if ($payload === false) {
+            return [
+                'status' => 0,
+                'body' => null,
+                'raw' => '',
+                'error' => 'json_encode_failed',
+            ];
+        }
+
+        $ch = curl_init($url);
+        if ($ch === false) {
+            return [
+                'status' => 0,
+                'body' => null,
+                'raw' => '',
+                'error' => 'curl_init_failed',
+            ];
+        }
+
+        curl_setopt_array($ch, [
+            CURLOPT_POST => true,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_HTTPHEADER => [
+                'Content-Type: application/json',
+                'Accept: application/json',
+                'Authorization: Bearer '.$apiKey,
+            ],
+            CURLOPT_POSTFIELDS => $payload,
+            CURLOPT_TIMEOUT => 30,
+        ]);
+
+        $raw = curl_exec($ch);
+        $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curlError = curl_error($ch);
+        curl_close($ch);
+
+        if ($raw === false) {
+            return [
+                'status' => $status,
+                'body' => null,
+                'raw' => '',
+                'error' => $curlError !== '' ? $curlError : 'curl_exec_failed',
+            ];
+        }
+
+        $decoded = json_decode($raw, true);
+
+        return [
+            'status' => $status,
+            'body' => is_array($decoded) ? $decoded : null,
+            'raw' => (string) $raw,
+            'error' => null,
+        ];
+    }
+}

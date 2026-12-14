@@ -1,0 +1,31 @@
+{
+    "name": "Wiki",
+    "alias": "wiki",
+    "description": "Connect open-source knowledge bases to FreeScout teams. Outline is the first provider.",
+    "version": "0.1.0",
+    "requiredModules": {
+        "teams": "1.0.0"
+    },
+    "detailsUrl": "https://github.com/NeptunedGmbH/freescout-wiki",
+    "author": "NeptunedGmbH",
+    "authorUrl": "https://github.com/NeptunedGmbH",
+    "img": "/modules/wiki/img/module.png",
+    "requiredAppVersion": "1.8.246",
+    "requiredPhpVersion": "8.1",
+    "latestVersionUrl": "https://raw.githubusercontent.com/NeptunedGmbH/freescout-wiki/refs/heads/main/version.txt",
+    "latestVersionZipUrl": "https://github.com/NeptunedGmbH/freescout-wiki/releases/latest/download/Wiki.zip",
+    "sha256sumsUrl": "https://github.com/NeptunedGmbH/freescout-wiki/releases/latest/download/SHA256SUMS",
+    "healthCommand": "wiki:health",
+    "license": "MIT",
+    "keywords": ["wiki", "outline", "knowledge"],
+    "active": 0,
+    "order": 0,
+    "providers": [
+        "Modules\\Wiki\\Providers\\WikiServiceProvider"
+    ],
+    "aliases": {},
+    "files": [
+        "start.php"
+    ],
+    "requires": []
+}

@@ -1,0 +1,23 @@
+{
+    "name": "freescout/wiki",
+    "description": "Connect open-source knowledge bases to FreeScout teams.",
+    "license": "MIT",
+    "authors": [
+        {
+            "name": "NeptunedGmbH"
+        }
+    ],
+    "extra": {
+        "laravel": {
+            "providers": [
+                "Modules\\Wiki\\Providers\\WikiServiceProvider"
+            ],
+            "aliases": {}
+        }
+    },
+    "autoload": {
+        "psr-4": {
+            "Modules\\Wiki\\": ""
+        }
+    }
+}

@@ -1,0 +1,27 @@
+.wiki-sidebar .wiki-hit {
+    margin-bottom: 12px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid #eee;
+}
+.wiki-sidebar .wiki-hit-actions {
+    margin-top: 4px;
+}
+.wiki-sidebar .wiki-reader {
+    margin-top: 12px;
+    padding-top: 8px;
+    border-top: 1px solid #ddd;
+}
+.wiki-sidebar .wiki-reader-body {
+    max-height: 320px;
+    overflow: auto;
+    white-space: pre-wrap;
+}
+.wiki-sidebar .wiki-reader-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 6px;
+}
+.wiki-sidebar .wiki-link-list li {
+    margin-bottom: 4px;
+}
