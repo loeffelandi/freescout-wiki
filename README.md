@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Connect your knowledge base to FreeScout.</strong><br>
-  Search, read, and write wiki pages on the ticket. Ask them through your own AI endpoint.
+  Mailboxes, and teams when that module is installed.
 </p>
 
 <p align="center">
@@ -21,26 +21,8 @@
   Docmost, BookStack, and Confluence Cloud are beta.
 </p>
 
-## AI connector
-
-Wiki ask is the AI connector on the ticket. It uses the OpenAI-compatible endpoint you configure under **Manage → Settings → Wiki**. The API key stays on the server. When an endpoint is saved, the sidebar and the wiki panel gain an **Ask** tab. Without one, the ticket stays full-text search.
-
-The model answers from the article text of the attached wiki, not from the open web. Citations appear inline as `[1]` and `[2]`, and the panel lists those sources so the agent can open the page. **Ask from ticket** builds the question from the conversation. **Add answer as note** stores the answer as an internal note the customer never sees. Earlier answers stay on the ticket until an agent removes them.
-
-| | |
-| --- | --- |
-| **Presets** | OpenAI, Gemini (Google AI Studio), DeepSeek, xAI, Mistral, Groq, Perplexity, Together AI, Fireworks AI, OpenRouter |
-| **Custom** | Any OpenAI-compatible base URL, then **Load models** |
-| **Prompt** | Editable. Grounding to the wiki text and source citations stay enforced |
-| **Scope** | The wikis attached to that ticket. Wiki ask does not call FreeScout AI Integration |
-
-<p align="center">
-  <img src="docs/screenshots/ask.png" alt="Ask answer with sources" width="720">
-</p>
-
-<p align="center">
-  <img src="docs/screenshots/ask-sidebar.png" alt="Ask in the narrow sidebar" width="250">
-</p>
+1. **On the ticket.** Search and read the attached wiki, link a page, leave an internal note, share a customer link, or create a document.
+2. **AI connector.** Ask those pages through your own OpenAI-compatible endpoint. Answers cite the articles.
 
 ## On a ticket
 
@@ -67,6 +49,27 @@ The sidebar uses the wikis attached to that ticket. A mailbox attachment applies
 <p align="center">
   <img src="docs/screenshots/draft-place.png" alt="Choose a place for a new wiki document" width="480">
   <img src="docs/screenshots/draft.png" alt="Draft editor filled from the ticket" width="480">
+</p>
+
+## AI connector
+
+Wiki ask is the AI connector on the ticket. It uses the OpenAI-compatible endpoint you configure under **Manage → Settings → Wiki**. The API key stays on the server. When an endpoint is saved, the sidebar and the wiki panel gain an **Ask** tab. Without one, the ticket stays full-text search.
+
+The model answers from the article text of the attached wiki, not from the open web. Citations appear inline as `[1]` and `[2]`, and the panel lists those sources so the agent can open the page. **Ask from ticket** builds the question from the conversation. **Add answer as note** stores the answer as an internal note the customer never sees. Earlier answers stay on the ticket until an agent removes them.
+
+| | |
+| --- | --- |
+| **Presets** | OpenAI, Gemini (Google AI Studio), DeepSeek, xAI, Mistral, Groq, Perplexity, Together AI, Fireworks AI, OpenRouter |
+| **Custom** | Any OpenAI-compatible base URL, then **Load models** |
+| **Prompt** | Editable. Grounding to the wiki text and source citations stay enforced |
+| **Scope** | The wikis attached to that ticket. Wiki ask does not call FreeScout AI Integration |
+
+<p align="center">
+  <img src="docs/screenshots/ask.png" alt="Ask answer with sources" width="720">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/ask-sidebar.png" alt="Ask in the narrow sidebar" width="250">
 </p>
 
 ## Knowledge providers
