@@ -3,6 +3,7 @@
     $wikiPageSize = 3;
 @endphp
 <div class="conv-sidebar-block">
+<div class="panel-group">
 <div class="wiki-sidebar panel panel-default" id="wiki-sidebar"
      data-conversation-id="{{ (int) $conversation->id }}"
      data-mailbox-id="{{ (int) ($conversation->mailbox_id ?? 0) }}"
@@ -316,5 +317,6 @@
         </button>
         </div>
     </div>
+</div>
 </div>
 </div>
