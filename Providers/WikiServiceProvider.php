@@ -359,7 +359,7 @@ class WikiServiceProvider extends ServiceProvider
             ?>
             <li <?php echo \App\Misc\Helper::menuSelectedHtml('wiki'); ?>>
                 <a href="<?php echo e(route('wiki.teams')); ?>">
-                    <i class="glyphicon glyphicon-book"></i> <?php echo e(__('Wiki teams')); ?>
+                    <?php echo e(__('Wiki teams')); ?>
                 </a>
             </li>
             <?php

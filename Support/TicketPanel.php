@@ -162,7 +162,7 @@ class TicketPanel
      * @param array $connections
      * @return array<int, array{team_id:int,team_name:string,mode:string,can_create:bool,block_reason:?string}>
      */
-    public static function draftCapabilities($user, array $connections = null)
+    public static function draftCapabilities($user, ?array $connections = null)
     {
         $access = new TeamAccess(app(ProviderRegistry::class));
         if ($connections === null) {

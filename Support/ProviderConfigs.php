@@ -234,10 +234,6 @@ class ProviderConfigs
      */
     public static function migrateFromLegacy(?ProviderRegistry $registry = null, $teamsLoader = null, $baseUrlLoader = null)
     {
-        if (self::all()) {
-            return ['created' => 0, 'updated_teams' => 0];
-        }
-
         $baseUrl = $baseUrlLoader
             ? trim((string) call_user_func($baseUrlLoader))
             : InstanceSettings::baseUrl();
@@ -252,9 +248,16 @@ class ProviderConfigs
 
         /** @var array<string, string> type => config id */
         $byType = [];
+        foreach (self::all() as $row) {
+            if (!isset($byType[$row['type']])) {
+                $byType[$row['type']] = $row['id'];
+            }
+        }
+
         $created = 0;
         $updated = 0;
 
+        // Only create missing configs when none exist yet for a used type.
         if ($baseUrl !== '') {
             $typesUsed = [];
             foreach ($teams as $team) {
@@ -270,10 +273,13 @@ class ProviderConfigs
                     $typesUsed[$type] = true;
                 }
             }
-            if (!$typesUsed) {
+            if (!$typesUsed && !$byType) {
                 $typesUsed['outline'] = true;
             }
             foreach (array_keys($typesUsed) as $type) {
+                if (!empty($byType[$type])) {
+                    continue;
+                }
                 if ($registry && !$registry->get($type)) {
                     continue;
                 }
